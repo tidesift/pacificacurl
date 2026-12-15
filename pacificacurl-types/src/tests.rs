@@ -1043,40 +1043,57 @@ mod serde_wire_tests {
       serde_json::from_str(&serde_json::to_string(&print_req).unwrap()).unwrap();
     assert_eq!(print_rt, print_req);
 
-    let batch = BatchOrderRequest::new(ThinVec::from([
-      BatchAction::CreateLimit(Box::new(
-        SignedEnvelope::new(
-          SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap(),
-          SolanaSignature::try_new(ZERO_SIG).unwrap(),
-          TimestampMs::new(1_749_223_025_396),
-          CreateLimitOrder::new(
-            Symbol::from_static("BTC"),
-            Decimal::from(90_000_u32),
-            Decimal::from_str_exact("0.5").unwrap(),
-            OrderSide::Bid,
-            TimeInForce::Gtc,
-          ),
-        )
-        .with_agent_wallet(SolanaPubkey::try_new(AGENT_WALLET).unwrap()),
-      )),
-      BatchAction::Cancel(Box::new(SignedEnvelope::new(
+    let batch_create = BatchAction::CreateLimit(Box::new(
+      SignedEnvelope::new(
         SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap(),
         SolanaSignature::try_new(ZERO_SIG).unwrap(),
-        TimestampMs::new(1_749_223_025_397),
-        CancelOrder::new(Symbol::from_static("BTC")).with_order_id(OrderId::new(123_456)),
-      ))),
-    ]));
-    let batch_json = serde_json::to_string(&batch).unwrap();
-    let batch_rt: BatchOrderRequest = serde_json::from_str(&batch_json).unwrap();
-    assert_eq!(batch_rt, batch);
-    assert_eq!(
-      batch_rt.actions()[0].operation_type(),
-      OperationType::CreateOrder
-    );
-    assert_eq!(
-      batch_rt.actions()[1].operation_type(),
-      OperationType::CancelOrder
-    );
+        TimestampMs::new(1_749_223_025_396),
+        CreateLimitOrder::new(
+          Symbol::from_static("BTC"),
+          Decimal::from(90_000_u32),
+          Decimal::from_str_exact("0.5").unwrap(),
+          OrderSide::Bid,
+          TimeInForce::Gtc,
+        ),
+      )
+      .with_agent_wallet(SolanaPubkey::try_new(AGENT_WALLET).unwrap()),
+    ));
+    let batch_cancel = BatchAction::Cancel(Box::new(SignedEnvelope::new(
+      SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap(),
+      SolanaSignature::try_new(ZERO_SIG).unwrap(),
+      TimestampMs::new(1_749_223_025_397),
+      CancelOrder::new(Symbol::from_static("BTC")).with_order_id(OrderId::new(123_456)),
+    )));
+    #[cfg(target_has_atomic = "ptr")]
+    {
+      let batch = BatchOrderRequest::new(ThinVec::from([batch_create, batch_cancel]));
+      let batch_json = serde_json::to_string(&batch).unwrap();
+      let batch_rt: BatchOrderRequest = serde_json::from_str(&batch_json).unwrap();
+      assert_eq!(batch_rt, batch);
+      assert_eq!(
+        batch_rt.actions()[0].operation_type(),
+        OperationType::CreateOrder
+      );
+      assert_eq!(
+        batch_rt.actions()[1].operation_type(),
+        OperationType::CancelOrder
+      );
+    }
+    #[cfg(not(target_has_atomic = "ptr"))]
+    {
+      let create_rt: BatchAction =
+        serde_json::from_str(&serde_json::to_string(&batch_create).unwrap()).unwrap();
+      assert_eq!(create_rt, batch_create);
+      assert_eq!(create_rt.operation_type(), OperationType::CreateOrder);
+      let cancel_rt: BatchAction =
+        serde_json::from_str(&serde_json::to_string(&batch_cancel).unwrap()).unwrap();
+      assert_eq!(cancel_rt, batch_cancel);
+      assert_eq!(cancel_rt.operation_type(), OperationType::CancelOrder);
+      let empty_batch = BatchOrderRequest::new(ThinVec::empty());
+      let empty_batch_rt: BatchOrderRequest =
+        serde_json::from_str(&serde_json::to_string(&empty_batch).unwrap()).unwrap();
+      assert_eq!(empty_batch_rt, empty_batch);
+    }
 
     let subacct = CreateSubaccountRequest::new(
       SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap(),
