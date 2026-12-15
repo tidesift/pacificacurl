@@ -1,6 +1,6 @@
 //! Solana Anchor deposit program constants and deposit instruction parameter model.
 //!
-//! Pacifica deposits settle on-chain through Anchor program [`PROGRAM_ID`](crate::solana::PROGRAM_ID). Instruction byte
+//! Pacifica deposits settle on-chain through Anchor program `PROGRAM_ID`. Instruction byte
 //! serialization and PDA derivation live in `pacificacurl-proto`; this module holds the pure
 //! Layer 0 constants and wire parameter struct without coupling to any Solana RPC runtime.
 
