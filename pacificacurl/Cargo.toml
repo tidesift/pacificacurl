@@ -1,0 +1,29 @@
+[package]
+name = "pacificacurl"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/pacificacurl"
+description = "Sans-I/O Rust client family for Pacifica Exchange"
+keywords = ["pacifica", "solana", "dex", "trading", "http"]
+categories = ["api-bindings", "network-programming", "no-std"]
+
+[features]
+default = ["std"]
+alloc = ["pacificacurl-types/alloc", "pacificacurl-proto/alloc"]
+std = ["pacificacurl-types/std", "pacificacurl-proto/std"]
+serde = ["pacificacurl-types/serde", "pacificacurl-proto/serde"]
+strict-serde = ["serde", "pacificacurl-types/strict-serde", "pacificacurl-proto/strict-serde"]
+
+[dependencies]
+pacificacurl-proto.workspace = true
+pacificacurl-types.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

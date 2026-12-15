@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["pacificacurl-types", "pacificacurl-proto", "pacificacurl"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tidesift/pacificacurl"
+
+[workspace.dependencies]
+packvec = { version = "0.1", default-features = false }
+rust_decimal = { version = "1", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive"] }
+serde_json = { version = "1", default-features = false }
+smol_str = { version = "0.3", default-features = false }
+thiserror = { version = "2", default-features = false }
+vitrina = { version = "0.1", default-features = false, features = ["derive"] }
+
+pacificacurl-types = { version = "0.0.1", path = "pacificacurl-types", default-features = false }
+pacificacurl-proto = { version = "0.0.1", path = "pacificacurl-proto", default-features = false }
+
+[workspace.lints.rust]
+rust_2018_idioms = "warn"
+single_use_lifetimes = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[profile.bench]
+opt-level = 3
+debug = false
+codegen-units = 1
+lto = 'thin'
+incremental = false
+debug-assertions = false
+overflow-checks = false
+rpath = false

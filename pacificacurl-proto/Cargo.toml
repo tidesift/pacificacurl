@@ -1,0 +1,28 @@
+[package]
+name = "pacificacurl-proto"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/pacificacurl-proto"
+description = "Transport-blind Sans-I/O protocol layer for Pacifica Exchange"
+keywords = ["pacifica", "solana", "dex", "sans-io", "protocol"]
+categories = ["api-bindings", "network-programming", "no-std"]
+
+[features]
+default = ["std"]
+alloc = ["pacificacurl-types/alloc"]
+std = ["pacificacurl-types/std"]
+serde = ["pacificacurl-types/serde"]
+strict-serde = ["serde", "pacificacurl-types/strict-serde"]
+
+[dependencies]
+pacificacurl-types.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
