@@ -12,3 +12,4 @@ request, and `release.yml` publishes the released section as the GitHub Release 
 ### Added
 
 - Initialize the three-crate `pacificacurl` workspace (`pacificacurl-types`, `pacificacurl-proto`, `pacificacurl`) and CI workflows.
+- Implement Layer 0 `pacificacurl-types` (`no_std` core + independent `alloc` and `std` tiers, `#![forbid(unsafe_code)]`, native `packvec` `ThinVec<T>` and `Utf8Bytes` with `vitrina::View`, lossless `Decimal`, `serde`, and `strict-serde`) covering Solana Base58 pubkey/signature validation, Anchor deposit constants, 58 signing `OperationType` variants, `BusinessErrorCode` (including shared `114..=118` ambiguity handling) and `WsErrorCode`, `ApiResponse<T>` envelopes, REST public/account/order/strategy/TWAP/Print/Builder/subaccount/Lake vault models, and WebSocket request/subscription/push/trading RPC frames with out-of-order key buffering and offline unit tests.
