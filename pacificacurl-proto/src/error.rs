@@ -4,10 +4,11 @@
 use std::boxed::Box;
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-use pacificacurl_types::{ApiError, EnvelopeError, ErrorId, Utf8Bytes, ws::WsActionResponse};
 use pacificacurl_types::{
-  BusinessErrorCode, InvalidBuilderFeeError, InvalidSolanaPubkeyError, InvalidSolanaSignatureError,
-  InvalidUuidError,
+  ApiError, BusinessErrorCode, EnvelopeError, ErrorId, Utf8Bytes, ws::WsActionResponse,
+};
+use pacificacurl_types::{
+  InvalidBuilderFeeError, InvalidSolanaPubkeyError, InvalidSolanaSignatureError, InvalidUuidError,
 };
 use thiserror::Error;
 use tidecurl_utils::EndpointUrlError;

@@ -212,11 +212,19 @@ mod alloc_tests {
     assert_eq!(budget.config().max_weight(), 3_000);
     assert_eq!(budget.remaining(1_000), DeciCredits::new(2_950));
 
-    // Reconcile from WS `rl` telemetry.
-    let ws_rl = RateLimitState::new(DeciCredits::new(9_990), DeciCredits::new(10_000), 5_000);
-    budget.sync_from_ws_state(2_000, &ws_rl);
+    // Reconcile from WS `rl` telemetry:
+    // 1) Higher quota (10_000) with lower server_used (10 < local_used 50) preserves conservative
+    //    local usage (50) -> remaining = 9_950.
+    let ws_rl_lower = RateLimitState::new(DeciCredits::new(9_990), DeciCredits::new(10_000), 5_000);
+    budget.sync_from_ws_state(2_000, &ws_rl_lower);
     assert_eq!(budget.config().max_weight(), 10_000);
-    assert_eq!(budget.remaining(2_000), DeciCredits::new(9_990));
+    assert_eq!(budget.remaining(2_000), DeciCredits::new(9_950));
+
+    // 2) Higher server_used (200 > local_used 50) reconciles local usage upward -> remaining = 9_800.
+    let ws_rl_higher =
+      RateLimitState::new(DeciCredits::new(9_800), DeciCredits::new(10_000), 5_000);
+    budget.sync_from_ws_state(2_500, &ws_rl_higher);
+    assert_eq!(budget.remaining(2_500), DeciCredits::new(9_800));
 
     // Retry-After blocks immediately.
     let blocked = PacificaRateLimitHeaders::parse([("retry-after", "5")]);
