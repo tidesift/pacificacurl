@@ -103,6 +103,23 @@ fn parse_rfc_rate_limit_headers_and_timers() {
     tidecurl_utils::EndpointUrlError::Empty,
   );
   assert_eq!(cfg_err.field(), EndpointUrlField::Rest);
+
+  // Display formatting on core network/error enums & partial/empty RFC ratelimit params.
+  assert_eq!(std::format!("{}", Environment::Mainnet), "mainnet");
+  assert_eq!(std::format!("{}", Environment::Testnet), "testnet");
+  assert_eq!(std::format!("{}", EndpointHost::Rest), "rest");
+  assert_eq!(std::format!("{}", EndpointHost::Ws), "ws");
+  assert_eq!(std::format!("{}", EndpointUrlField::Rest), "rest_url");
+  assert_eq!(std::format!("{}", EndpointUrlField::Ws), "ws_url");
+
+  let partial_rl = PacificaRateLimitHeaders::parse([
+    ("ratelimit", r#""credits""#),
+    ("ratelimit-policy", r#""credits""#),
+  ]);
+  assert_eq!(partial_rl.remaining(), None);
+  assert_eq!(partial_rl.reset_secs(), None);
+  assert_eq!(partial_rl.quota(), None);
+  assert_eq!(partial_rl.window_secs(), None);
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -318,6 +335,114 @@ mod alloc_tests {
     book.clear();
     assert!(book.book().is_empty());
     assert_eq!(book.symbol().to_string(), "BTC");
+    assert_eq!(book.last_timestamp(), None);
+  }
+
+  #[test]
+  fn defaults_overrides_error_helpers_and_signer_trait_defaults() {
+    use pacificacurl_types::{ApiError, BusinessErrorCode, ErrorId, SolanaSignature};
+
+    use crate::{ApiErrorResponse, PacificaSigner, SigningError};
+
+    // EndpointOptions / Endpoints / CreditBudget defaults & EndpointHost::Ws lookup.
+    assert_eq!(
+      EndpointOptions::default(),
+      EndpointOptions::official(Environment::Mainnet)
+    );
+    let default_eps = Endpoints::default();
+    assert_eq!(default_eps, Endpoints::mainnet());
+    assert_eq!(
+      default_eps.base_url_for(EndpointHost::Ws),
+      "wss://ws.pacifica.fi/ws"
+    );
+
+    let mut budget = CreditBudget::default();
+    assert_eq!(budget, CreditBudget::unidentified_default());
+    budget.sync_from_ws_state(
+      100,
+      &RateLimitState::new(DeciCredits::ZERO, DeciCredits::ZERO, 1_000),
+    );
+    assert_eq!(budget.config().max_weight(), 1_000);
+
+    // ApiErrorResponse business_error_code & is_auth_error across 403, ErrorId auth/non-auth.
+    let err_422 = ApiErrorResponse::new(422, ApiError::new("bad builder").with_code(50));
+    assert_eq!(
+      err_422.business_error_code(),
+      Some(BusinessErrorCode::INVALID_BUILDER_CODE)
+    );
+    assert!(!err_422.is_auth_error());
+    let err_403 = ApiErrorResponse::new(403, ApiError::new("forbidden"));
+    assert!(err_403.is_auth_error());
+    let err_400_auth = ApiErrorResponse::new(
+      400,
+      ApiError::new("bad signer").with_error_id(ErrorId::SignerInvalid),
+    );
+    assert!(err_400_auth.is_auth_error());
+    let err_400_non_auth = ApiErrorResponse::new(
+      400,
+      ApiError::new("bad field").with_error_id(ErrorId::InputTooLong),
+    );
+    assert!(!err_400_non_auth.is_auth_error());
+
+    // Solana build_deposit_instruction with all 4 address overrides.
+    let depositor = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let depositor_ata = SolanaPubkey::try_new(AGENT_WALLET).unwrap();
+    let custom_prog = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let custom_state = SolanaPubkey::try_new(AGENT_WALLET).unwrap();
+    let custom_vault = SolanaPubkey::try_new(CENTRAL_STATE).unwrap();
+    let custom_mint = SolanaPubkey::try_new(PACIFICA_VAULT).unwrap();
+    let event_auth = SolanaPubkey::try_new(USDC_MINT).unwrap();
+    let overridden =
+      DepositInstructionParams::new(depositor, depositor_ata, MIN_DEPOSIT_USDC_BASE_UNITS)
+        .with_program_id(custom_prog.clone())
+        .with_central_state(custom_state.clone())
+        .with_vault(custom_vault.clone())
+        .with_mint(custom_mint.clone());
+    let ix = build_deposit_instruction(&overridden, event_auth).unwrap();
+    assert_eq!(ix.program_id(), &custom_prog);
+    assert_eq!(ix.accounts()[2].pubkey(), &custom_state);
+    assert_eq!(ix.accounts()[3].pubkey(), &custom_vault);
+    assert_eq!(ix.accounts()[5].pubkey(), &custom_mint);
+    assert_eq!(ix.accounts()[7].pubkey(), &custom_prog);
+
+    // PacificaSignRequest getters & PacificaSigner default methods.
+    let payload = b"{}";
+    let sign_req = PacificaSignRequest::new(
+      OperationType::ListApiKeys,
+      TimestampMs::new(777),
+      5_000,
+      payload.to_vec(),
+    );
+    assert_eq!(sign_req.operation_type(), OperationType::ListApiKeys);
+    assert_eq!(sign_req.timestamp(), TimestampMs::new(777));
+    assert_eq!(sign_req.expiry_window(), 5_000);
+    assert_eq!(sign_req.canonical_payload(), payload);
+
+    struct MinimalSigner(SolanaPubkey);
+
+    impl PacificaSigner for MinimalSigner {
+      fn account(&self) -> SolanaPubkey {
+        self.0.clone()
+      }
+
+      fn sign_ed25519(
+        &self,
+        _request: &PacificaSignRequest,
+      ) -> Result<SolanaSignature, SigningError> {
+        Ok(
+          SolanaSignature::try_new(
+            "1111111111111111111111111111111111111111111111111111111111111111",
+          )
+          .unwrap(),
+        )
+      }
+    }
+
+    let minimal = MinimalSigner(SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap());
+    assert_eq!(minimal.account().as_str(), MAIN_ACCOUNT);
+    assert_eq!(minimal.agent_wallet(), None);
+    assert!(!minimal.uses_hardware_wallet_prefix());
+    assert!(minimal.sign_ed25519(&sign_req).is_ok());
   }
 }
 
@@ -1408,5 +1533,1452 @@ mod serde_tests {
     // Verify `String` import used via error display formatting.
     let err_msg: String = std::format!("{rpc_err}");
     assert!(err_msg.contains("invalid signature"));
+  }
+
+  #[test]
+  fn canonical_json_edge_cases_envelope_errors_and_all_batch_actions() {
+    use pacificacurl_types::{EnvelopeError, ThinVec, rest::trading::SignedEnvelope};
+
+    use crate::http::{decode_pacifica_envelope, decode_pacifica_response, decode_pacifica_void};
+
+    let codec = SerdeJson;
+    let signer = StubSigner::main();
+    let ts = TimestampMs::new(1_749_223_025_396);
+    let account = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let sig = SolanaSignature::try_new(ZERO_SIG).unwrap();
+
+    // CanonicalJsonValue: Null (unit), negative i64, Array (seq), and escaped String (visit_string).
+    #[derive(serde::Serialize)]
+    struct MixedCanonicalPayload {
+      z_str: &'static str,
+      m_arr: std::vec::Vec<u32>,
+      b_neg: i64,
+      a_null: Option<u32>,
+    }
+
+    let mixed_doc = SigningDocument::new(
+      MixedCanonicalPayload {
+        z_str: "line\n\"quoted\"",
+        m_arr: std::vec![1, 2],
+        b_neg: -7,
+        a_null: None,
+      },
+      5_000,
+      ts,
+      OperationType::ListApiKeys,
+    );
+    let mixed_bytes = canonicalize_signing_document(&mixed_doc, &codec).unwrap();
+    let mixed_str = core::str::from_utf8(&mixed_bytes).unwrap();
+    assert_eq!(
+      mixed_str,
+      r#"{"data":{"a_null":null,"b_neg":-7,"m_arr":[1,2],"z_str":"line\n\"quoted\""},"expiry_window":5000,"timestamp":1749223025396,"type":"list_api_keys"}"#
+    );
+
+    // CanonicalVisitor::expecting triggered via unsupported f64 JSON token.
+    struct FloatCodec;
+    impl JsonCodec for FloatCodec {
+      fn encode_vec<T: serde::Serialize + ?Sized>(
+        &self,
+        _value: &T,
+      ) -> Result<std::vec::Vec<u8>, tidecurl_utils::JsonError> {
+        Ok(b"1.5".to_vec())
+      }
+
+      fn decode_slice<T: serde::de::DeserializeOwned>(
+        &self,
+        bytes: &[u8],
+      ) -> Result<T, tidecurl_utils::JsonError> {
+        SerdeJson.decode_slice(bytes)
+      }
+    }
+    assert!(canonicalize_signing_document(&mixed_doc, &FloatCodec).is_err());
+
+    // CanonicalVisitor::visit_none triggered via custom Deserializer returning None.
+    struct NoneDe;
+    impl<'de> serde::Deserializer<'de> for NoneDe {
+      type Error = serde::de::value::Error;
+
+      fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+      ) -> Result<V::Value, Self::Error> {
+        visitor.visit_none()
+      }
+
+      serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+      }
+    }
+    struct NoneCodec;
+    impl JsonCodec for NoneCodec {
+      fn encode_vec<T: serde::Serialize + ?Sized>(
+        &self,
+        value: &T,
+      ) -> Result<std::vec::Vec<u8>, tidecurl_utils::JsonError> {
+        SerdeJson.encode_vec(value)
+      }
+
+      fn decode_slice<T: serde::de::DeserializeOwned>(
+        &self,
+        _bytes: &[u8],
+      ) -> Result<T, tidecurl_utils::JsonError> {
+        T::deserialize(NoneDe).map_err(|_| tidecurl_utils::JsonError::new("none"))
+      }
+    }
+    assert_eq!(
+      canonicalize_signing_document(&mixed_doc, &NoneCodec).unwrap(),
+      b"null"
+    );
+
+    // CanonicalVisitor::visit_string triggered via StringDeserializer.
+    struct OwnedStringCodec;
+    impl JsonCodec for OwnedStringCodec {
+      fn encode_vec<T: serde::Serialize + ?Sized>(
+        &self,
+        value: &T,
+      ) -> Result<std::vec::Vec<u8>, tidecurl_utils::JsonError> {
+        SerdeJson.encode_vec(value)
+      }
+
+      fn decode_slice<T: serde::de::DeserializeOwned>(
+        &self,
+        _bytes: &[u8],
+      ) -> Result<T, tidecurl_utils::JsonError> {
+        T::deserialize(serde::de::value::StringDeserializer::<
+          serde::de::value::Error,
+        >::new(String::from("owned")))
+        .map_err(|_| tidecurl_utils::JsonError::new("str"))
+      }
+    }
+    assert_eq!(
+      canonicalize_signing_document(&mixed_doc, &OwnedStringCodec).unwrap(),
+      br#""owned""#
+    );
+
+    // Non-object envelope payload and zero expiry_window errors.
+    let non_obj_env = SignedEnvelope::new(account.clone(), sig.clone(), ts, 42_u64);
+    assert!(
+      encode_signed_envelope_body(&non_obj_env, &codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let zero_win_env = SignedEnvelope::new(account, sig, ts, Empty).with_expiry_window(0);
+    assert!(
+      encode_signed_envelope_body(&zero_win_env, &codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    // Empty batch rejected, and all 6 BatchAction variants encoded + decoded.
+    let empty_batch = BatchOrderRequest::new(ThinVec::empty());
+    assert!(
+      PostBatchOrders::new(empty_batch)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    let lim = sign_envelope(
+      &signer,
+      OperationType::CreateOrder,
+      CreateLimitOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::from(90_000_u32),
+        Decimal::ONE,
+        OrderSide::Bid,
+        TimeInForce::Gtc,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let mkt = sign_envelope(
+      &signer,
+      OperationType::CreateMarketOrder,
+      CreateMarketOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::ONE,
+        OrderSide::Bid,
+        Decimal::ONE,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let edit = sign_envelope(
+      &signer,
+      OperationType::EditOrder,
+      EditOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::from(91_000_u32),
+        Decimal::ONE,
+      )
+      .with_order_id(OrderId::new(1)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let cancel = sign_envelope(
+      &signer,
+      OperationType::CancelOrder,
+      CancelOrder::new(Symbol::from_static("BTC")).with_order_id(OrderId::new(1)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let cancel_stop = sign_envelope(
+      &signer,
+      OperationType::CancelStopOrder,
+      CancelStopOrder::new(Symbol::from_static("BTC")).with_order_id(OrderId::new(2)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let cancel_all = sign_envelope(
+      &signer,
+      OperationType::CancelAllOrders,
+      CancelAllOrders::new(true, false),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+
+    let full_batch_op = PostBatchOrders::new(BatchOrderRequest::new(ThinVec::from([
+      BatchAction::CreateLimit(Box::new(lim)),
+      BatchAction::CreateMarket(Box::new(mkt)),
+      BatchAction::Edit(Box::new(edit)),
+      BatchAction::Cancel(Box::new(cancel)),
+      BatchAction::CancelStop(Box::new(cancel_stop)),
+      BatchAction::CancelAll(Box::new(cancel_all)),
+    ])));
+    let full_batch_req = full_batch_op.encode(&codec).unwrap();
+    assert_eq!(full_batch_req.credit_cost(), DeciCredits::new(60));
+    full_batch_op
+      .decode(200, br#"{"success":true,"data":null}"#, &codec)
+      .unwrap();
+
+    // operation.rs decoder edge branches: HTTP 200 success=false, MissingData, non-2xx.
+    let ok_false = br#"{"success":false,"error":"oops","code":400}"#;
+    let ok_null = br#"{"success":true,"data":null}"#;
+    assert!(
+      decode_pacifica_response::<_, u64>(200, ok_false, &codec)
+        .unwrap_err()
+        .is_api()
+    );
+    assert_eq!(
+      decode_pacifica_response::<_, u64>(200, ok_null, &codec).unwrap_err(),
+      DecodeError::Envelope(EnvelopeError::MissingData)
+    );
+    assert!(
+      decode_pacifica_envelope::<_, u64>(500, b"err", &codec)
+        .unwrap_err()
+        .is_http_status()
+    );
+    assert!(
+      decode_pacifica_envelope::<_, u64>(200, ok_false, &codec)
+        .unwrap_err()
+        .is_api()
+    );
+    assert!(
+      decode_pacifica_void(500, b"err", &codec)
+        .unwrap_err()
+        .is_http_status()
+    );
+    assert!(
+      decode_pacifica_void(200, ok_false, &codec)
+        .unwrap_err()
+        .is_api()
+    );
+  }
+
+  #[test]
+  fn all_market_account_and_trading_http_operations_encode_decode_and_guards() {
+    use pacificacurl_types::{
+      ThinVec,
+      rest::{
+        account::{
+          BindAgentWalletRequest, CreateApiKeyRequest, CreateSubaccountRequest,
+          RevokeApiKeyRequest, RevokeBuilderCodeRequest, SpotWithdrawRequest,
+          SubaccountSpotTransferRequest, SubaccountTransferRequest, UpdateAccountSettingsRequest,
+          UpdateAutoLendingRequest, UpdateIsolatedMarginRequest, UpdateMarginModeRequest,
+          UpdateSpotSettingsRequest, WithdrawRequest,
+        },
+        vault::{
+          ClaimLakeManagerRequest, ClaimLakeReferralCodeRequest, LakeBlacklistRequest,
+          LakeDepositRequest, LakeMaxLeverageRequest, LakeWhitelistRequest, LakeWithdrawRequest,
+          UpdateLakeDepositCapRequest,
+        },
+      },
+    };
+
+    use crate::http::account::{
+      PostAddLakeBlacklist, PostAddLakeMaxLeverage, PostAddLakeWhitelist, PostBindAgentWallet,
+      PostClaimLakeManager, PostClaimLakeReferralCode, PostCreateApiKey, PostLakeDeposit,
+      PostLakeWithdraw, PostRemoveLakeBlacklist, PostRemoveLakeMaxLeverage,
+      PostRemoveLakeWhitelist, PostRevokeApiKey, PostRevokeBuilderCode, PostSpotWithdraw,
+      PostSubaccountSpotTransfer, PostSubaccountTransfer, PostUpdateAccountSettings,
+      PostUpdateAutoLending, PostUpdateIsolatedMargin, PostUpdateLakeDepositCap,
+      PostUpdateMarginMode, PostUpdateSpotSettings, PostWithdraw,
+    };
+
+    let codec = SerdeJson;
+    let signer = StubSigner::main();
+    let ts = TimestampMs::new(1_749_223_025_396);
+    let account = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let other_account = SolanaPubkey::try_new(AGENT_WALLET).unwrap();
+    let sig = SolanaSignature::try_new(ZERO_SIG).unwrap();
+    let void_ok = br#"{"success":true,"data":null}"#;
+    let list_ok = br#"{"success":true,"data":[]}"#;
+
+    // --- market.rs: all decode() + error guards + optional query omissions ---
+    assert!(
+      GetPrices::new()
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+
+    let book_no_agg = GetOrderBook::new(Symbol::from_static("BTC"));
+    assert_eq!(
+      book_no_agg.encode(&codec).unwrap().path_and_query(),
+      "/book?symbol=BTC"
+    );
+    let decoded_book = book_no_agg
+      .decode(
+        200,
+        br#"{"success":true,"data":{"s":"BTC","l":[[],[]],"t":1}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(decoded_book.symbol(), "BTC");
+
+    assert!(
+      GetPublicTrades::new(Symbol::from_static(""))
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    assert!(
+      GetKlines::new(
+        Symbol::from_static(""),
+        CandleInterval::M1,
+        TimestampMs::new(1)
+      )
+      .encode(&codec)
+      .unwrap_err()
+      .is_invalid_parameter()
+    );
+    let kline_no_end = GetKlines::new(
+      Symbol::from_static("BTC"),
+      CandleInterval::M1,
+      TimestampMs::new(1),
+    );
+    assert_eq!(
+      kline_no_end.encode(&codec).unwrap().path_and_query(),
+      "/kline?symbol=BTC&interval=1m&start_time=1"
+    );
+    assert!(
+      kline_no_end
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+
+    assert!(
+      GetMarkKlines::new(
+        Symbol::from_static(""),
+        CandleInterval::M1,
+        TimestampMs::new(1)
+      )
+      .encode(&codec)
+      .unwrap_err()
+      .is_invalid_parameter()
+    );
+    assert!(
+      GetMarkKlines::new(
+        Symbol::from_static("BTC"),
+        CandleInterval::M1,
+        TimestampMs::new(5)
+      )
+      .with_end_time(TimestampMs::new(1))
+      .encode(&codec)
+      .unwrap_err()
+      .is_invalid_parameter()
+    );
+    let mark_with_end = GetMarkKlines::new(
+      Symbol::from_static("BTC"),
+      CandleInterval::M1,
+      TimestampMs::new(1),
+    )
+    .with_end_time(TimestampMs::new(5));
+    assert_eq!(
+      mark_with_end.encode(&codec).unwrap().path_and_query(),
+      "/kline/mark?symbol=BTC&interval=1m&start_time=1&end_time=5"
+    );
+    assert!(
+      mark_with_end
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+
+    assert!(
+      GetFundingRateHistory::new(Symbol::from_static(""))
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    assert!(
+      GetFundingRateHistory::new(Symbol::from_static("BTC"))
+        .with_limit(0)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    assert_eq!(
+      GetFundingRateHistory::new(Symbol::from_static("BTC"))
+        .encode(&codec)
+        .unwrap()
+        .path_and_query(),
+      "/funding_rate/history?symbol=BTC"
+    );
+
+    assert!(
+      GetFeeLevels::new()
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    let pool = GetLoanPool::new()
+      .decode(
+        200,
+        br#"{"success":true,"data":{"total_supplied":"1","total_borrowed":"0","utilization_rate":"0","borrow_rate":"0","lend_rate":"0"}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(pool.total_supplied(), Decimal::ONE);
+    assert!(
+      GetSpotAssets::new()
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetSpotBridgeInfo::new()
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetSpotBridgeParameters::new(Symbol::from_static(""))
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let bridge = GetSpotBridgeParameters::new(Symbol::from_static("USDC"))
+      .decode(
+        200,
+        br#"{"success":true,"data":{"symbol":"USDC","min_deposit":"10","withdraw_fee":"1"}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(bridge.symbol(), "USDC");
+
+    // --- account.rs: all GET decode() + optional query params + POST encode()/decode()/guards ---
+    let acct_info = GetAccountInfo::new(account.clone())
+      .decode(
+        200,
+        br#"{"success":true,"data":{"balance":"1","fee_level":1,"account_equity":"1","available_to_spend":"1","available_to_withdraw":"1","total_margin_used":"0","cross_mmr":"0","positions_count":0,"orders_count":0}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(acct_info.fee_level(), 1);
+    let _ = GetAccountSettings::new(account.clone())
+      .decode(200, br#"{"success":true,"data":{}}"#, &codec)
+      .unwrap();
+    assert!(
+      GetPositions::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+    let fund_hist = GetAccountFundingHistory::new(account.clone())
+      .with_cursor(Cursor::from_static("c1"))
+      .with_limit(10);
+    assert_eq!(
+      fund_hist.encode(&codec).unwrap().path_and_query(),
+      "/funding/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c1&limit=10"
+    );
+    assert!(
+      fund_hist
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+
+    let eq_no_range = GetEquityHistory::new(account.clone());
+    assert_eq!(
+      eq_no_range.encode(&codec).unwrap().path_and_query(),
+      "/account/equity_history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"
+    );
+    assert!(eq_no_range.decode(200, list_ok, &codec).unwrap().is_empty());
+
+    let bal_hist = GetBalanceHistory::new(account.clone())
+      .with_cursor(Cursor::from_static("c2"))
+      .with_limit(20);
+    assert_eq!(
+      bal_hist.encode(&codec).unwrap().path_and_query(),
+      "/account/balance_history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c2&limit=20"
+    );
+    assert!(
+      bal_hist
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+
+    let loan = GetAccountLoanInfo::new(account.clone())
+      .decode(
+        200,
+        br#"{"success":true,"data":{"borrowed_amount":"0","supplied_amount":"0"}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(loan.borrowed_amount(), Decimal::ZERO);
+    assert!(
+      GetBuilderApprovals::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetSubaccountList::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetLakeList::new()
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+
+    macro_rules! check_void_post {
+      ($op_ty:ty, $op_kind:expr, $payload:expr, $path:literal) => {{
+        let env = sign_envelope(&signer, $op_kind, $payload, ts, 5_000, &codec).unwrap();
+        let op = <$op_ty>::new(env);
+        assert_eq!(op.encode(&codec).unwrap().path_and_query(), $path);
+        op.decode(200, void_ok, &codec).unwrap();
+      }};
+    }
+
+    check_void_post!(
+      PostApproveBuilderCode,
+      OperationType::ApproveBuilderCode,
+      ApproveBuilderCodeRequest::new(BuilderCode::from_static("MYCODE"), Decimal::ONE),
+      "/account/builder_codes/approve"
+    );
+    check_void_post!(
+      PostRevokeBuilderCode,
+      OperationType::RevokeBuilderCode,
+      RevokeBuilderCodeRequest::new(BuilderCode::from_static("MYCODE")),
+      "/account/builder_codes/revoke"
+    );
+    check_void_post!(
+      PostBindAgentWallet,
+      OperationType::BindAgentWallet,
+      BindAgentWalletRequest::new(other_account.clone()),
+      "/agent/bind"
+    );
+    check_void_post!(
+      PostRevokeApiKey,
+      OperationType::RevokeApiKey,
+      RevokeApiKeyRequest::new("k1"),
+      "/account/api_keys/revoke"
+    );
+    check_void_post!(
+      PostUpdateMarginMode,
+      OperationType::UpdateMarginMode,
+      UpdateMarginModeRequest::new(Symbol::from_static("BTC"), true),
+      "/account/margin"
+    );
+    check_void_post!(
+      PostUpdateIsolatedMargin,
+      OperationType::UpdateIsolatedMargin,
+      UpdateIsolatedMarginRequest::new(Symbol::from_static("BTC"), Decimal::TEN),
+      "/account/isolated_margin"
+    );
+    check_void_post!(
+      PostWithdraw,
+      OperationType::Withdraw,
+      WithdrawRequest::new(Decimal::TEN),
+      "/account/withdraw"
+    );
+    check_void_post!(
+      PostSpotWithdraw,
+      OperationType::SpotWithdraw,
+      SpotWithdrawRequest::new(Symbol::from_static("SOL"), Decimal::ONE),
+      "/account/spot/withdraw"
+    );
+    check_void_post!(
+      PostUpdateSpotSettings,
+      OperationType::UpdateSpotSettings,
+      UpdateSpotSettingsRequest::new(Symbol::from_static("SOL"), true),
+      "/account/spot/settings"
+    );
+    check_void_post!(
+      PostUpdateAutoLending,
+      OperationType::UpdateAutoLending,
+      UpdateAutoLendingRequest::new(true),
+      "/account/auto_lending"
+    );
+    check_void_post!(
+      PostUpdateAccountSettings,
+      OperationType::UpdateAccountSettings,
+      UpdateAccountSettingsRequest::new(),
+      "/account/settings"
+    );
+    check_void_post!(
+      PostSubaccountTransfer,
+      OperationType::SubaccountTransfer,
+      SubaccountTransferRequest::new(other_account.clone(), Decimal::TEN),
+      "/account/subaccount/transfer"
+    );
+    check_void_post!(
+      PostSubaccountSpotTransfer,
+      OperationType::SubaccountSpotTransfer,
+      SubaccountSpotTransferRequest::new(
+        other_account.clone(),
+        Symbol::from_static("SOL"),
+        Decimal::ONE
+      ),
+      "/account/subaccount/spot_transfer"
+    );
+    check_void_post!(
+      PostClaimLakeReferralCode,
+      OperationType::ClaimLakeReferralCode,
+      ClaimLakeReferralCodeRequest::new(account.clone(), "REF"),
+      "/lake/claim_referral_code"
+    );
+    check_void_post!(
+      PostLakeDeposit,
+      OperationType::DepositLake,
+      LakeDepositRequest::new(account.clone(), Decimal::TEN),
+      "/lake/deposit"
+    );
+    check_void_post!(
+      PostClaimLakeManager,
+      OperationType::ClaimLakeManager,
+      ClaimLakeManagerRequest::new(account.clone()),
+      "/lake/claim_manager"
+    );
+    check_void_post!(
+      PostLakeWithdraw,
+      OperationType::WithdrawLake,
+      LakeWithdrawRequest::new(account.clone(), Decimal::TEN),
+      "/lake/withdraw"
+    );
+    check_void_post!(
+      PostUpdateLakeDepositCap,
+      OperationType::UpdateLakeDepositCap,
+      UpdateLakeDepositCapRequest::new(account.clone(), Decimal::from(500_u32)),
+      "/lake/update_deposit_cap"
+    );
+    check_void_post!(
+      PostAddLakeWhitelist,
+      OperationType::AddLakeWhitelist,
+      LakeWhitelistRequest::new(account.clone(), ThinVec::empty()),
+      "/lake/add_whitelist"
+    );
+    check_void_post!(
+      PostRemoveLakeWhitelist,
+      OperationType::RemoveLakeWhitelist,
+      LakeWhitelistRequest::new(account.clone(), ThinVec::empty()),
+      "/lake/remove_whitelist"
+    );
+    check_void_post!(
+      PostAddLakeBlacklist,
+      OperationType::AddLakeBlacklist,
+      LakeBlacklistRequest::new(account.clone()),
+      "/lake/add_blacklist"
+    );
+    check_void_post!(
+      PostRemoveLakeBlacklist,
+      OperationType::RemoveLakeBlacklist,
+      LakeBlacklistRequest::new(account.clone()),
+      "/lake/remove_blacklist"
+    );
+    check_void_post!(
+      PostAddLakeMaxLeverage,
+      OperationType::AddLakeMaxLeverage,
+      LakeMaxLeverageRequest::new(account.clone(), Symbol::from_static("BTC"))
+        .with_max_leverage(10),
+      "/lake/add_max_leverage"
+    );
+    check_void_post!(
+      PostRemoveLakeMaxLeverage,
+      OperationType::RemoveLakeMaxLeverage,
+      LakeMaxLeverageRequest::new(account.clone(), Symbol::from_static("BTC")),
+      "/lake/remove_max_leverage"
+    );
+
+    let create_key_env = sign_envelope(
+      &signer,
+      OperationType::CreateApiKey,
+      CreateApiKeyRequest::new(),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let create_key_op = PostCreateApiKey::new(create_key_env);
+    assert_eq!(
+      create_key_op.encode(&codec).unwrap().path_and_query(),
+      "/account/api_keys/create"
+    );
+    let key_info = create_key_op
+      .decode(
+        200,
+        br#"{"success":true,"data":{"api_key":"k1","created_at":1}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(key_info.api_key(), "k1");
+
+    let empty_env = sign_envelope(
+      &signer,
+      OperationType::ListApiKeys,
+      Empty,
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostListApiKeys::new(empty_env.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      !PostTwoFactorStatus::new(empty_env)
+        .decode(200, br#"{"success":true,"data":{"enabled":false}}"#, &codec)
+        .unwrap()
+        .enabled()
+    );
+
+    let bad_lake_env = sign_envelope(
+      &signer,
+      OperationType::CreateLake,
+      CreateLakeRequest::new(""),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateLake::new(bad_lake_env)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_lake_env = sign_envelope(
+      &signer,
+      OperationType::CreateLake,
+      CreateLakeRequest::new("Alpha"),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let created_lake = PostCreateLake::new(good_lake_env)
+      .decode(
+        200,
+        br#"{"success":true,"data":{"lake":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","name":"Alpha","equity":"0","created_at":1}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(created_lake.name(), "Alpha");
+
+    let bad_sub = CreateSubaccountRequest::new(
+      account.clone(),
+      account.clone(),
+      sig.clone(),
+      sig.clone(),
+      ts,
+    );
+    assert!(
+      PostCreateSubaccount::new(bad_sub)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_sub =
+      CreateSubaccountRequest::new(account.clone(), other_account, sig.clone(), sig, ts);
+    PostCreateSubaccount::new(good_sub)
+      .decode(200, void_ok, &codec)
+      .unwrap();
+
+    // --- trading.rs: all guards + all decode() + optional query branches ---
+    let bad_lim_sym = sign_envelope(
+      &signer,
+      OperationType::CreateOrder,
+      CreateLimitOrder::new(
+        Symbol::from_static(""),
+        Decimal::ONE,
+        Decimal::ONE,
+        OrderSide::Bid,
+        TimeInForce::Gtc,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateLimitOrder::new(bad_lim_sym)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    let bad_mkt_sym = sign_envelope(
+      &signer,
+      OperationType::CreateMarketOrder,
+      CreateMarketOrder::new(
+        Symbol::from_static(""),
+        Decimal::ONE,
+        OrderSide::Bid,
+        Decimal::ONE,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateMarketOrder::new(bad_mkt_sym)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let bad_mkt_amt = sign_envelope(
+      &signer,
+      OperationType::CreateMarketOrder,
+      CreateMarketOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::ZERO,
+        OrderSide::Bid,
+        Decimal::ONE,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateMarketOrder::new(bad_mkt_amt)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_mkt = sign_envelope(
+      &signer,
+      OperationType::CreateMarketOrder,
+      CreateMarketOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::ONE,
+        OrderSide::Bid,
+        Decimal::ONE,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      PostCreateMarketOrder::new(good_mkt)
+        .decode(200, br#"{"success":true,"data":{"order_id":1}}"#, &codec)
+        .unwrap()
+        .order_id(),
+      OrderId::new(1)
+    );
+
+    let bad_stop = sign_envelope(
+      &signer,
+      OperationType::CreateStopOrder,
+      CreateStopOrder::new(
+        Symbol::from_static(""),
+        OrderSide::Ask,
+        Decimal::ONE,
+        Decimal::ONE,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateStopOrder::new(bad_stop)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_stop = sign_envelope(
+      &signer,
+      OperationType::CreateStopOrder,
+      CreateStopOrder::new(
+        Symbol::from_static("BTC"),
+        OrderSide::Ask,
+        Decimal::ONE,
+        Decimal::from(80_000_u32),
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      PostCreateStopOrder::new(good_stop)
+        .decode(200, br#"{"success":true,"data":{"order_id":2}}"#, &codec)
+        .unwrap()
+        .order_id(),
+      OrderId::new(2)
+    );
+
+    let bad_tpsl_sym = sign_envelope(
+      &signer,
+      OperationType::SetPositionTpsl,
+      PositionTpSl::new(Symbol::from_static("")),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostPositionTpSl::new(bad_tpsl_sym)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let bad_tpsl_empty = sign_envelope(
+      &signer,
+      OperationType::SetPositionTpsl,
+      PositionTpSl::new(Symbol::from_static("BTC")),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostPositionTpSl::new(bad_tpsl_empty)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_tpsl = sign_envelope(
+      &signer,
+      OperationType::SetPositionTpsl,
+      PositionTpSl::new(Symbol::from_static("BTC"))
+        .with_take_profit(OrderTpSl::new(Decimal::from(120_000_u32))),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    PostPositionTpSl::new(good_tpsl)
+      .decode(200, void_ok, &codec)
+      .unwrap();
+
+    let bad_edit_id = sign_envelope(
+      &signer,
+      OperationType::EditOrder,
+      EditOrder::new(Symbol::from_static("BTC"), Decimal::ONE, Decimal::ONE),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostEditOrder::new(bad_edit_id)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let bad_edit_px = sign_envelope(
+      &signer,
+      OperationType::EditOrder,
+      EditOrder::new(Symbol::from_static("BTC"), Decimal::ZERO, Decimal::ONE)
+        .with_order_id(OrderId::new(1)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostEditOrder::new(bad_edit_px)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_edit = sign_envelope(
+      &signer,
+      OperationType::EditOrder,
+      EditOrder::new(Symbol::from_static("BTC"), Decimal::ONE, Decimal::ONE)
+        .with_order_id(OrderId::new(1)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      PostEditOrder::new(good_edit)
+        .decode(200, br#"{"success":true,"data":{"order_id":3}}"#, &codec)
+        .unwrap()
+        .order_id(),
+      OrderId::new(3)
+    );
+
+    let bad_cancel = sign_envelope(
+      &signer,
+      OperationType::CancelOrder,
+      CancelOrder::new(Symbol::from_static("BTC")),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCancelOrder::new(bad_cancel)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    let bad_cancel_stop = sign_envelope(
+      &signer,
+      OperationType::CancelStopOrder,
+      CancelStopOrder::new(Symbol::from_static("BTC")),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCancelStopOrder::new(bad_cancel_stop)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_cancel_stop = sign_envelope(
+      &signer,
+      OperationType::CancelStopOrder,
+      CancelStopOrder::new(Symbol::from_static("BTC")).with_order_id(OrderId::new(9)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    PostCancelStopOrder::new(good_cancel_stop)
+      .decode(200, void_ok, &codec)
+      .unwrap();
+
+    let bad_cancel_all = sign_envelope(
+      &signer,
+      OperationType::CancelAllOrders,
+      CancelAllOrders::new(false, false),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCancelAllOrders::new(bad_cancel_all)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+
+    let strat_json = br#"{"success":true,"data":{"strategy_id":7,"strategy_type":"chase","status":"active","params":{},"created_at":1,"updated_at":1}}"#;
+    let create_strat_env = sign_envelope(
+      &signer,
+      OperationType::CreateOrderStrategy,
+      CreateOrderStrategy::new(StrategyType::Chase, OrderStrategyParams::new()),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      PostCreateOrderStrategy::new(create_strat_env)
+        .decode(200, strat_json, &codec)
+        .unwrap()
+        .strategy_id(),
+      StrategyId::new(7)
+    );
+    let edit_strat_env = sign_envelope(
+      &signer,
+      OperationType::EditOrderStrategy,
+      EditOrderStrategy::new(StrategyId::new(7), OrderStrategyParams::new()),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      PostEditOrderStrategy::new(edit_strat_env)
+        .decode(200, strat_json, &codec)
+        .unwrap()
+        .strategy_id(),
+      StrategyId::new(7)
+    );
+    let cancel_strat_env = sign_envelope(
+      &signer,
+      OperationType::CancelOrderStrategy,
+      CancelOrderStrategy::new(StrategyId::new(7)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    PostCancelOrderStrategy::new(cancel_strat_env)
+      .decode(200, void_ok, &codec)
+      .unwrap();
+
+    let bad_twap = sign_envelope(
+      &signer,
+      OperationType::CreateTwapOrder,
+      CreateTwapOrder::new(
+        Symbol::from_static("ETH"),
+        OrderSide::Bid,
+        Decimal::TEN,
+        Decimal::ONE,
+        0,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreateTwapOrder::new(bad_twap)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_twap = sign_envelope(
+      &signer,
+      OperationType::CreateTwapOrder,
+      CreateTwapOrder::new(
+        Symbol::from_static("ETH"),
+        OrderSide::Bid,
+        Decimal::TEN,
+        Decimal::ONE,
+        3_600,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let twap_decoded = PostCreateTwapOrder::new(good_twap)
+      .decode(
+        200,
+        br#"{"success":true,"data":{"symbol":"ETH","side":"bid","initial_amount":"10","filled_amount":"0","reduce_only":false,"duration_seconds":3600,"slippage_percent":"0.5","status":"active","created_at_ms":1,"updated_at_ms":1}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(twap_decoded.symbol(), "ETH");
+
+    let bad_cancel_twap = sign_envelope(
+      &signer,
+      OperationType::CancelTwapOrder,
+      CancelTwapOrder::new(Symbol::from_static("ETH")),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCancelTwapOrder::new(bad_cancel_twap)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_cancel_twap = sign_envelope(
+      &signer,
+      OperationType::CancelTwapOrder,
+      CancelTwapOrder::new(Symbol::from_static("ETH")).with_twap_order_id(TwapId::new(11)),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    PostCancelTwapOrder::new(good_cancel_twap)
+      .decode(200, void_ok, &codec)
+      .unwrap();
+
+    let bad_print = sign_envelope(
+      &signer,
+      OperationType::CreatePrintOrder,
+      CreatePrintOrder::new(
+        Symbol::from_static("BTC"),
+        OrderSide::Bid,
+        Decimal::TEN,
+        Decimal::from(95_000_u32),
+        5,
+        0,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(
+      PostCreatePrintOrder::new(bad_print)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let good_print = sign_envelope(
+      &signer,
+      OperationType::CreatePrintOrder,
+      CreatePrintOrder::new(
+        Symbol::from_static("BTC"),
+        OrderSide::Bid,
+        Decimal::TEN,
+        Decimal::from(95_000_u32),
+        5,
+        86_400,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    let print_decoded = PostCreatePrintOrder::new(good_print)
+      .decode(
+        200,
+        br#"{"success":true,"data":{"order_id":1,"symbol":"BTC","side":"bid","amount":"100","target_price":"95000","leverage":5,"premium_earned":"0","status":"active","created_at":1,"updated_at":1}}"#,
+        &codec,
+      )
+      .unwrap();
+    assert_eq!(print_decoded.order_id(), OrderId::new(1));
+
+    // Trading GET decode() and optional query combinations.
+    assert!(
+      GetOpenOrders::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+    let ord_hist_cur = GetOrderHistory::new(account.clone()).with_cursor(Cursor::from_static("c1"));
+    assert_eq!(
+      ord_hist_cur.encode(&codec).unwrap().path_and_query(),
+      "/orders/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c1"
+    );
+    assert!(
+      ord_hist_cur
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetOrderHistoryById::new(OrderId::new(1))
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    let trades_full = GetAccountTrades::new(account.clone())
+      .with_symbol(Symbol::from_static("BTC"))
+      .with_cursor(Cursor::from_static("c3"))
+      .with_limit(5);
+    assert_eq!(
+      trades_full.encode(&codec).unwrap().path_and_query(),
+      "/trades/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&symbol=BTC&cursor=c3&limit=5"
+    );
+    assert!(
+      trades_full
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetOpenOrderStrategies::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert_eq!(
+      GetOrderStrategyById::new(StrategyId::new(7))
+        .decode(200, strat_json, &codec)
+        .unwrap()
+        .strategy_id(),
+      StrategyId::new(7)
+    );
+    assert!(
+      GetOrderStrategyTimeline::new(StrategyId::new(7))
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+      GetOpenTwapOrders::new(account.clone())
+        .decode(200, list_ok, &codec)
+        .unwrap()
+        .is_empty()
+    );
+    let twap_hist = GetTwapRecordsHistory::new(account)
+      .with_cursor(Cursor::from_static("c4"))
+      .with_limit(15);
+    assert_eq!(
+      twap_hist.encode(&codec).unwrap().path_and_query(),
+      "/orders/twap/records/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c4&limit=15"
+    );
+    assert!(
+      twap_hist
+        .decode(200, br#"{"success":true,"data":{"records":[]}}"#, &codec)
+        .unwrap()
+        .data()
+        .unwrap()
+        .records()
+        .is_empty()
+    );
+  }
+
+  #[test]
+  fn ws_session_and_book_edge_branches() {
+    let codec = SerdeJson;
+
+    // L2BookState without `li` and last_timestamp().
+    let no_li_book: OrderBook = codec
+      .decode_slice(br#"{"s":"BTC","l":[[],[]],"t":2000}"#)
+      .unwrap();
+    let mut book = L2BookState::new(Symbol::from_static("BTC"));
+    assert_eq!(
+      book.apply_snapshot(&no_li_book),
+      BookApplyOutcome::AppliedSnapshot
+    );
+    assert_eq!(book.last_id(), None);
+    assert_eq!(book.last_timestamp(), Some(TimestampMs::new(2_000)));
+
+    // WsSessionConfig::default(), disconnected on_tick/on_disconnected/unsubscribe, whitespace,
+    // Book/Trades/other push frames, ActionResponse rl with budget=None, invalid UTF-8 codec.
+    let cfg = WsSessionConfig::default();
+    let mut ws = WsSession::new(cfg);
+    assert_eq!(ws.config(), cfg);
+    ws.on_disconnected();
+    ws.on_tick(500);
+    assert!(ws.poll_outbound().is_none());
+
+    let prices_sub = WsSubscribeSource::Prices;
+    assert!(!ws.unsubscribe(&prices_sub, &codec).unwrap());
+    assert!(ws.subscribe(prices_sub.clone(), &codec).unwrap());
+    assert!(ws.unsubscribe(&prices_sub, &codec).unwrap());
+    assert!(ws.poll_outbound().is_none());
+
+    ws.on_connected(1_000, &codec).unwrap();
+    let _ = ws.poll_event();
+
+    // Whitespace-only text frame is ignored.
+    ws.on_text_frame(1_050, "   \r\n\t ", None, &codec).unwrap();
+    assert!(ws.poll_event().is_none());
+
+    // Book push (with and without `li`), Trades push, and generic `other` push (Prices).
+    ws.on_text_frame(
+      1_100,
+      r#"{"channel":"book","data":{"s":"BTC","l":[[],[]],"t":1100,"li":10}}"#,
+      None,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      ws.last_id(&Symbol::from_static("BTC")),
+      Some(LastId::new(10))
+    );
+    assert!(ws.poll_event().unwrap().is_push());
+
+    ws.on_text_frame(
+      1_150,
+      r#"{"channel":"book","data":{"s":"BTC","l":[[],[]],"t":1150}}"#,
+      None,
+      &codec,
+    )
+    .unwrap();
+    assert!(ws.poll_event().unwrap().is_push());
+
+    ws.on_text_frame(
+      1_200,
+      r#"{"channel":"trades","data":[{"h":1,"s":"SOL","a":"1","p":"150","d":"open_long","tc":"normal","t":1200,"li":20}]}"#,
+      None,
+      &codec,
+    )
+    .unwrap();
+    assert_eq!(
+      ws.last_id(&Symbol::from_static("SOL")),
+      Some(LastId::new(20))
+    );
+    assert!(ws.poll_event().unwrap().is_push());
+
+    ws.on_text_frame(1_250, r#"{"channel":"prices","data":[]}"#, None, &codec)
+      .unwrap();
+    assert!(ws.poll_event().unwrap().is_push());
+
+    // ActionResponse with `rl` and `budget: None`.
+    ws.on_text_frame(
+      1_300,
+      r#"{"code":200,"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","t":1300,"type":"create_order","rl":{"r":9990,"q":10000,"t":1000}}"#,
+      None,
+      &codec,
+    )
+    .unwrap();
+    assert!(ws.poll_event().unwrap().is_action_ok());
+
+    // Non-UTF-8 codec triggers InvalidUtf8 error path in enqueue_request.
+    struct BadUtf8Codec;
+    impl JsonCodec for BadUtf8Codec {
+      fn encode_vec<T: serde::Serialize + ?Sized>(
+        &self,
+        _value: &T,
+      ) -> Result<std::vec::Vec<u8>, tidecurl_utils::JsonError> {
+        Ok(std::vec![0xFF])
+      }
+
+      fn decode_slice<T: serde::de::DeserializeOwned>(
+        &self,
+        bytes: &[u8],
+      ) -> Result<T, tidecurl_utils::JsonError> {
+        SerdeJson.decode_slice(bytes)
+      }
+    }
+    let err = ws
+      .subscribe(WsSubscribeSource::Prices, &BadUtf8Codec)
+      .unwrap_err();
+    assert!(matches!(
+      err,
+      WsProtocolError::Decode(DecodeError::InvalidUtf8(_))
+    ));
   }
 }
