@@ -3,9 +3,10 @@ use std::string::ToString;
 
 use crate::{
   BusinessErrorCode, CandleInterval, DEFAULT_EXPIRY_WINDOW_MS, DeciCredits, Decimal, ExecutionMode,
-  HistoryId, InstrumentType, LastId, OperationType, OrderId, OrderSide, StrategyId, ThinVec,
-  TimeInForce, TimestampMs, TradeCause, TradeEventType, TradeSide, TriggerDirection, TwapId,
-  Utf8Bytes, WsErrorCode, WsMethod,
+  HistoryId, InstrumentType, InvalidBuilderFeeError, InvalidSolanaPubkeyError,
+  InvalidSolanaSignatureError, InvalidUuidError, LastId, OperationType, OrderId, OrderSide,
+  ParseEnumError, StrategyId, ThinVec, TimeInForce, TimestampMs, TradeCause, TradeEventType,
+  TradeSide, TriggerDirection, TwapId, Utf8Bytes, WsErrorCode, WsMethod,
   ids::{
     decode_base58_32, decode_base58_64, is_valid_solana_pubkey, is_valid_solana_signature,
     is_valid_uuid_str,
@@ -377,6 +378,120 @@ fn error_codes_and_packvec_native_layout() {
   assert!(Utf8Bytes::new().is_empty());
 }
 
+#[test]
+fn decimal_ids_error_codes_and_closed_enums_complete_core() {
+  // Decimal parts, FromStr, TryFrom<&str>, integer From, Add, Sub.
+  let parts = Decimal::from_parts(12_345, 0, 0, true, 2);
+  assert_eq!(parts, Decimal::from_str_exact("-123.45").unwrap());
+  assert_eq!(
+    Decimal::from_str("42.50").unwrap(),
+    Decimal::from_str_exact("42.50").unwrap()
+  );
+  assert!(Decimal::from_str("nope").is_err());
+  assert_eq!(
+    Decimal::try_from("42.50").unwrap(),
+    Decimal::from_str_exact("42.50").unwrap()
+  );
+  assert!(Decimal::try_from("nope").is_err());
+  assert!(Decimal::from_scaled_i64(1, 29).is_none());
+  assert_eq!(Decimal::from(1_u8), Decimal::ONE);
+  assert_eq!(Decimal::from(2_u16), Decimal::from(2_u32));
+  assert_eq!(Decimal::from(4_u64), Decimal::from(4_u32));
+  assert_eq!(Decimal::from(-1_i8), -Decimal::ONE);
+  assert_eq!(Decimal::from(-2_i16), Decimal::from(-2_i32));
+  assert_eq!(Decimal::from(-4_i64), Decimal::from(-4_i32));
+  assert_eq!(Decimal::ONE + Decimal::TEN, Decimal::from(11_u32));
+  assert_eq!(Decimal::TEN - Decimal::ONE, Decimal::from(9_u32));
+
+  // Base58 32-byte and 64-byte carry overflow + UUID non-hyphen at exact positions.
+  let overflow_32 = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+  assert_eq!(overflow_32.len(), 44);
+  assert!(!is_valid_solana_pubkey(overflow_32));
+  let overflow_64 =
+    "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+  assert_eq!(overflow_64.len(), 88);
+  assert!(!is_valid_solana_signature(overflow_64));
+  assert!(!is_valid_uuid_str("12345678x1234-1234-1234-123456789abc"));
+  assert!(!is_valid_uuid_str("12345678-1234x1234-1234-123456789abc"));
+
+  // Integer ID newtypes, TimestampMs, DeciCredits From/Display/FromStr.
+  assert_eq!(u64::from(OrderId::from(10_u64)), 10);
+  assert_eq!(OrderId::new(10).to_string(), "10");
+  assert!(OrderId::from_str("bad").is_err());
+  assert_eq!(u64::from(LastId::from(11_u64)), 11);
+  assert_eq!(LastId::from_str("11").unwrap(), LastId::new(11));
+  assert_eq!(u64::from(HistoryId::from(12_u64)), 12);
+  assert_eq!(HistoryId::new(12).to_string(), "12");
+  assert_eq!(HistoryId::from_str("12").unwrap(), HistoryId::new(12));
+  assert_eq!(u64::from(StrategyId::from(13_u64)), 13);
+  assert_eq!(StrategyId::new(13).to_string(), "13");
+  assert_eq!(StrategyId::from_str("13").unwrap(), StrategyId::new(13));
+  assert_eq!(u64::from(TwapId::from(14_u64)), 14);
+  assert_eq!(TwapId::new(14).to_string(), "14");
+  assert_eq!(TwapId::from_str("14").unwrap(), TwapId::new(14));
+
+  assert_eq!(i64::from(TimestampMs::from(123_i64)), 123);
+  assert_eq!(TimestampMs::new(123).to_string(), "123");
+  assert_eq!(TimestampMs::from_str("123").unwrap(), TimestampMs::new(123));
+  assert!(TimestampMs::from_str("bad").is_err());
+
+  assert_eq!(u64::from(DeciCredits::from(55_u64)), 55);
+  assert_eq!(DeciCredits::from_str("55").unwrap(), DeciCredits::new(55));
+  assert!(DeciCredits::from_str("bad").is_err());
+
+  // Error codes & core error types.
+  assert_eq!(u16::from(BusinessErrorCode::from(50_u16)), 50);
+  assert_eq!(BusinessErrorCode::INVALID_BUILDER_CODE.to_string(), "50");
+  assert_eq!(
+    BusinessErrorCode::from_str("50").unwrap(),
+    BusinessErrorCode::INVALID_BUILDER_CODE
+  );
+  assert!(BusinessErrorCode::from_str("bad").is_err());
+
+  assert_eq!(WsErrorCode::new(200).get(), 200);
+  assert_eq!(u16::from(WsErrorCode::from(429_u16)), 429);
+  assert_eq!(WsErrorCode::SUCCESS.to_string(), "200");
+  assert_eq!(WsErrorCode::from_str("200").unwrap(), WsErrorCode::SUCCESS);
+  assert!(WsErrorCode::from_str("bad").is_err());
+
+  let fee_err = InvalidBuilderFeeError::new(Decimal::ONE, Decimal::ZERO);
+  assert_eq!(fee_err.fee_rate(), Decimal::ONE);
+  assert_eq!(fee_err.max_fee_rate(), Decimal::ZERO);
+  assert!(fee_err.to_string().contains("invalid builder fee rate"));
+  let enum_err = ParseEnumError::new("OrderSide");
+  assert_eq!(enum_err.expected(), "OrderSide");
+  assert!(enum_err.to_string().contains("OrderSide"));
+  assert!(!InvalidSolanaPubkeyError::new().to_string().is_empty());
+  assert!(!InvalidSolanaSignatureError::new().to_string().is_empty());
+  assert!(!InvalidUuidError::new().to_string().is_empty());
+
+  // Closed enum TryFrom<&str>, AsRef<str>, PartialEq, and error branches.
+  assert_eq!(OrderSide::from_str("bid").unwrap(), OrderSide::Bid);
+  assert_eq!(OrderSide::from_str("ask").unwrap(), OrderSide::Ask);
+  assert_eq!(OrderSide::try_from("bid").unwrap(), OrderSide::Bid);
+  assert_eq!(
+    OrderSide::try_from(Utf8Bytes::from_static("ask")).unwrap(),
+    OrderSide::Ask
+  );
+  assert_eq!(<OrderSide as AsRef<str>>::as_ref(&OrderSide::Bid), "bid");
+  assert!(<OrderSide as PartialEq<str>>::eq(&OrderSide::Bid, "bid"));
+  assert!(<OrderSide as PartialEq<&str>>::eq(&OrderSide::Bid, &"bid"));
+  assert!(<str as PartialEq<OrderSide>>::eq("bid", &OrderSide::Bid));
+  assert!(<&str as PartialEq<OrderSide>>::eq(&"bid", &OrderSide::Bid));
+  assert!(!<OrderSide as PartialEq<str>>::eq(&OrderSide::Bid, "ask"));
+
+  assert!(InstrumentType::from_str("bad").is_err());
+  assert!(ExecutionMode::from_str("bad").is_err());
+  assert!(OrderSide::from_str("bad").is_err());
+  assert!(TradeSide::from_str("bad").is_err());
+  assert!(TradeEventType::from_str("bad").is_err());
+  assert!(TradeCause::from_str("bad").is_err());
+  assert!(TimeInForce::from_str("bad").is_err());
+  assert!(CandleInterval::from_str("bad").is_err());
+  assert!(TriggerDirection::from_str("bad").is_err());
+  assert!(WsMethod::from_str("bad").is_err());
+}
+
 #[cfg(feature = "serde")]
 mod serde_core_tests {
   use super::*;
@@ -410,6 +525,41 @@ mod serde_core_tests {
     let text: Utf8Bytes = serde_json::from_str(r#""BTC""#).unwrap();
     assert_eq!(text.as_str(), "BTC");
     assert_eq!(serde_json::to_string(&text).unwrap(), r#""BTC""#);
+  }
+
+  #[test]
+  fn empty_visitor_none_expecting_and_non_string_key() {
+    use serde::Deserialize as _;
+
+    struct NoneDeserializer;
+
+    impl<'de> serde::Deserializer<'de> for NoneDeserializer {
+      type Error = serde::de::value::Error;
+
+      fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+      ) -> Result<V::Value, Self::Error> {
+        visitor.visit_none()
+      }
+
+      serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+      }
+    }
+
+    assert_eq!(Empty::deserialize(NoneDeserializer).unwrap(), Empty);
+    assert!(serde_json::from_str::<Empty>("123").is_err());
+
+    #[cfg(feature = "strict-serde")]
+    {
+      use serde::de::value::{Error as ValueError, MapDeserializer};
+      let map: MapDeserializer<'_, _, ValueError> =
+        MapDeserializer::new([(1_u64, 2_u64)].into_iter());
+      assert!(Empty::deserialize(map).is_err());
+    }
   }
 }
 
@@ -582,6 +732,484 @@ mod heap_tests {
     assert!(matches!(err, EnvelopeError::Api(_)));
     assert_eq!(err.unwrap_api().message(), "invalid builder");
     assert!(size_of::<EnvelopeError>() <= 2 * size_of::<usize>());
+  }
+
+  #[test]
+  fn heap_conversions_string_newtypes_open_enums_and_actions_complete() {
+    use core::{borrow::Borrow, ops::Deref};
+    use std::{boxed::Box, string::String};
+
+    use crate::{
+      FieldLocSegment,
+      rest::trading::{
+        BatchAction, CancelAllOrders, CancelOrder, CancelStopOrder, CreateMarketOrder, EditOrder,
+        SignedEnvelope,
+      },
+      ws::{
+        WsBatchOrderParams, WsBookSubscription, WsCancelAllOrdersParams, WsCancelOrderParams,
+        WsCandleSubscription, WsCreateMarketOrderParams, WsEditOrderParams, WsEnvelope,
+        WsTradingAction,
+      },
+    };
+
+    // Decimal & closed enum String TryFrom.
+    assert_eq!(
+      Decimal::try_from(String::from("12.34")).unwrap(),
+      Decimal::from_str_exact("12.34").unwrap()
+    );
+    assert!(Decimal::try_from(String::from("bad")).is_err());
+    assert_eq!(
+      OrderSide::try_from(String::from("bid")).unwrap(),
+      OrderSide::Bid
+    );
+    assert!(OrderSide::try_from(String::from("bad")).is_err());
+
+    // SolanaPubkey complete trait surface.
+    let pk = SolanaPubkey::try_from_utf8(Utf8Bytes::from_static(MAIN_ACCOUNT)).unwrap();
+    assert!(SolanaPubkey::try_from_utf8(Utf8Bytes::from_static("bad")).is_err());
+    assert!(SolanaPubkey::try_from_static("bad").is_err());
+    assert!(SolanaPubkey::is_valid_str(MAIN_ACCOUNT));
+    assert!(!SolanaPubkey::is_valid_str("bad"));
+    assert_eq!(Deref::deref(&pk), MAIN_ACCOUNT);
+    assert_eq!(<SolanaPubkey as AsRef<str>>::as_ref(&pk), MAIN_ACCOUNT);
+    assert_eq!(<SolanaPubkey as Borrow<str>>::borrow(&pk), MAIN_ACCOUNT);
+    assert_eq!(pk.to_string(), MAIN_ACCOUNT);
+    assert_eq!(
+      SolanaPubkey::try_from(MAIN_ACCOUNT).unwrap().into_inner(),
+      Utf8Bytes::from_static(MAIN_ACCOUNT)
+    );
+    assert_eq!(
+      Utf8Bytes::from(SolanaPubkey::try_from(Utf8Bytes::from_static(MAIN_ACCOUNT)).unwrap()),
+      MAIN_ACCOUNT
+    );
+    assert_eq!(
+      SolanaPubkey::try_from(String::from(MAIN_ACCOUNT)).unwrap(),
+      pk
+    );
+    assert!(SolanaPubkey::try_from(String::from("bad")).is_err());
+    assert_eq!(SolanaPubkey::from_str(MAIN_ACCOUNT).unwrap(), pk);
+    assert!(<SolanaPubkey as PartialEq<str>>::eq(&pk, MAIN_ACCOUNT));
+    assert!(<SolanaPubkey as PartialEq<&str>>::eq(&pk, &MAIN_ACCOUNT));
+    assert!(<str as PartialEq<SolanaPubkey>>::eq(MAIN_ACCOUNT, &pk));
+    assert!(<&str as PartialEq<SolanaPubkey>>::eq(&MAIN_ACCOUNT, &pk));
+
+    // SolanaSignature & UUID helpers.
+    let sig = SolanaSignature::try_from_utf8(Utf8Bytes::from_static(ZERO_SIG)).unwrap();
+    assert!(SolanaSignature::try_from_utf8(Utf8Bytes::from_static("bad")).is_err());
+    assert!(SolanaSignature::is_valid_str(ZERO_SIG));
+    assert!(!SolanaSignature::is_valid_str("bad"));
+    assert!(ClientOrderId::is_valid_uuid_str(
+      "12345678-1234-1234-1234-123456789abc"
+    ));
+    assert!(!ClientOrderId::is_valid_uuid_str("bad"));
+    assert!(WsRequestId::try_new_uuid("bad").is_err());
+
+    // string_id_newtype! complete trait surface.
+    let sym = Symbol::new(Utf8Bytes::from_static("BTC"));
+    assert_eq!(Deref::deref(&sym), "BTC");
+    assert_eq!(<Symbol as AsRef<str>>::as_ref(&sym), "BTC");
+    assert_eq!(<Symbol as Borrow<str>>::borrow(&sym), "BTC");
+    assert_eq!(sym.to_string(), "BTC");
+    assert!(<Symbol as PartialEq<str>>::eq(&sym, "BTC"));
+    assert!(<Symbol as PartialEq<&str>>::eq(&sym, &"BTC"));
+    assert!(<str as PartialEq<Symbol>>::eq("BTC", &sym));
+    assert!(<&str as PartialEq<Symbol>>::eq(&"BTC", &sym));
+    assert_eq!(sym.into_inner(), Utf8Bytes::from_static("BTC"));
+    let sym2 = Symbol::from(Utf8Bytes::from_static("ETH"));
+    assert_eq!(Utf8Bytes::from(sym2), "ETH");
+    assert_eq!(Symbol::from("SOL"), Symbol::from(String::from("SOL")));
+    assert_eq!(Symbol::from_str("SOL").unwrap(), Symbol::from_static("SOL"));
+
+    // FieldLocSegment Display, EnvelopeError::from(ApiError), ApiResponse::into_optional_data.
+    assert_eq!(
+      FieldLocSegment::Key(Utf8Bytes::from_static("body")).to_string(),
+      "body"
+    );
+    assert_eq!(FieldLocSegment::Index(4).to_string(), "4");
+    let env_from_api = EnvelopeError::from(ApiError::new("boom"));
+    assert!(env_from_api.is_api());
+    assert_eq!(ApiResponse::ok(10_u64).into_optional_data(), Ok(Some(10)));
+    assert!(
+      ApiResponse::<u64>::err(None, "fail", None, None)
+        .into_optional_data()
+        .is_err()
+    );
+
+    // SignedEnvelope::into_data & all 6 BatchAction::operation_type arms.
+    let ts = TimestampMs::new(1_749_223_025_396);
+    let env_limit = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      CreateLimitOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::from(100_u32),
+        Decimal::ONE,
+        OrderSide::Bid,
+        TimeInForce::Gtc,
+      ),
+    );
+    assert_eq!(env_limit.clone().into_data().symbol(), "BTC");
+    let env_mkt = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      CreateMarketOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::ONE,
+        OrderSide::Bid,
+        Decimal::ONE,
+      ),
+    );
+    let env_edit = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      EditOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::from(100_u32),
+        Decimal::ONE,
+      ),
+    );
+    let env_cancel = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      CancelOrder::new(Symbol::from_static("BTC")),
+    );
+    let env_cancel_stop = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      CancelStopOrder::new(Symbol::from_static("BTC")),
+    );
+    let env_cancel_all = SignedEnvelope::new(
+      pk.clone(),
+      sig.clone(),
+      ts,
+      CancelAllOrders::new(true, false),
+    );
+    assert_eq!(
+      BatchAction::CreateLimit(Box::new(env_limit)).operation_type(),
+      OperationType::CreateOrder
+    );
+    assert_eq!(
+      BatchAction::CreateMarket(Box::new(env_mkt)).operation_type(),
+      OperationType::CreateMarketOrder
+    );
+    assert_eq!(
+      BatchAction::Edit(Box::new(env_edit)).operation_type(),
+      OperationType::EditOrder
+    );
+    assert_eq!(
+      BatchAction::Cancel(Box::new(env_cancel)).operation_type(),
+      OperationType::CancelOrder
+    );
+    assert_eq!(
+      BatchAction::CancelStop(Box::new(env_cancel_stop)).operation_type(),
+      OperationType::CancelStopOrder
+    );
+    assert_eq!(
+      BatchAction::CancelAll(Box::new(env_cancel_all)).operation_type(),
+      OperationType::CancelAllOrders
+    );
+
+    // WsEnvelope::new / into_data.
+    let ws_env = WsEnvelope::new("bbo", 7_u64);
+    assert_eq!(ws_env.channel(), "bbo");
+    assert_eq!(ws_env.into_data(), Some(7));
+
+    // All 17 WsSubscribeSource source_name() and is_private() arms.
+    let sym_sub = WsSymbolSubscription::new(Symbol::from_static("BTC"));
+    let candle_sub = WsCandleSubscription::new(Symbol::from_static("BTC"), CandleInterval::M1);
+    let acct_sub = WsAccountSubscription::new(pk.clone());
+    let all_sources = [
+      (WsSubscribeSource::Prices, "prices", false),
+      (
+        WsSubscribeSource::Book(WsBookSubscription::new(Symbol::from_static("BTC"))),
+        "book",
+        false,
+      ),
+      (WsSubscribeSource::Bbo(sym_sub.clone()), "bbo", false),
+      (WsSubscribeSource::Trades(sym_sub), "trades", false),
+      (
+        WsSubscribeSource::Candle(candle_sub.clone()),
+        "candle",
+        false,
+      ),
+      (
+        WsSubscribeSource::MarkPriceCandle(candle_sub),
+        "mark_price_candle",
+        false,
+      ),
+      (
+        WsSubscribeSource::AccountMargin(acct_sub.clone()),
+        "account_margin",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountLeverage(acct_sub.clone()),
+        "account_leverage",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountInfo(acct_sub.clone()),
+        "account_info",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountPositions(acct_sub.clone()),
+        "account_positions",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountOrderUpdates(acct_sub.clone()),
+        "account_order_updates",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountOrderStrategyUpdates(acct_sub.clone()),
+        "account_order_strategy_updates",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountTwapOrders(acct_sub.clone()),
+        "account_twap_orders",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountTwapOrderUpdates(acct_sub.clone()),
+        "account_twap_order_updates",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountTrades(acct_sub.clone()),
+        "account_trades",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountTransfers(acct_sub.clone()),
+        "account_transfers",
+        true,
+      ),
+      (
+        WsSubscribeSource::AccountLiquidations(acct_sub),
+        "account_liquidations",
+        true,
+      ),
+    ];
+    for (src, name, is_priv) in all_sources {
+      assert_eq!(src.source_name(), name);
+      assert_eq!(src.is_private(), is_priv);
+    }
+
+    // All 6 WsTradingAction::operation_type() arms.
+    let ws_actions = [
+      (
+        WsTradingAction::CreateOrder(Box::new(WsCreateOrderParams::new(
+          pk.clone(),
+          sig.clone(),
+          ts,
+          Symbol::from_static("BTC"),
+          Decimal::from(100_u32),
+          Decimal::ONE,
+          OrderSide::Bid,
+          TimeInForce::Gtc,
+        ))),
+        OperationType::CreateOrder,
+      ),
+      (
+        WsTradingAction::CreateMarketOrder(Box::new(WsCreateMarketOrderParams::new(
+          pk.clone(),
+          sig.clone(),
+          ts,
+          Symbol::from_static("BTC"),
+          Decimal::ONE,
+          OrderSide::Bid,
+          Decimal::ONE,
+        ))),
+        OperationType::CreateMarketOrder,
+      ),
+      (
+        WsTradingAction::EditOrder(Box::new(WsEditOrderParams::new(
+          pk.clone(),
+          sig.clone(),
+          ts,
+          Symbol::from_static("BTC"),
+          Decimal::from(100_u32),
+          Decimal::ONE,
+        ))),
+        OperationType::EditOrder,
+      ),
+      (
+        WsTradingAction::CancelOrder(Box::new(WsCancelOrderParams::new(
+          pk.clone(),
+          sig.clone(),
+          ts,
+          Symbol::from_static("BTC"),
+        ))),
+        OperationType::CancelOrder,
+      ),
+      (
+        WsTradingAction::CancelAllOrders(Box::new(WsCancelAllOrdersParams::new(
+          pk.clone(),
+          sig.clone(),
+          ts,
+          true,
+          false,
+        ))),
+        OperationType::CancelAllOrders,
+      ),
+      (
+        WsTradingAction::BatchOrder(Box::new(WsBatchOrderParams::new(
+          pk,
+          sig,
+          ts,
+          ThinVec::empty(),
+        ))),
+        OperationType::BatchOrder,
+      ),
+    ];
+    for (action, expected_op) in ws_actions {
+      assert_eq!(action.operation_type(), expected_op);
+    }
+
+    // All 11 open enums: every known variant, Other, Display, AsRef, From<Utf8Bytes/String>, FromStr, PartialEq.
+    macro_rules! check_open_enum {
+      ($ty:ty, [$($wire:literal => $variant:expr),+ $(,)?]) => {{
+        for (wire, expected) in [$(($wire, $variant)),+] {
+          let from_str_slice = <$ty>::from(wire);
+          assert_eq!(from_str_slice, expected);
+          assert_eq!(from_str_slice.as_str(), wire);
+          assert_eq!(from_str_slice.to_string(), wire);
+          assert_eq!(<$ty as AsRef<str>>::as_ref(&from_str_slice), wire);
+          assert_eq!(<$ty>::from(Utf8Bytes::from_static(wire)), expected);
+          assert_eq!(<$ty>::from(String::from(wire)), expected);
+          assert_eq!(<$ty>::from_str(wire).unwrap(), expected);
+          assert!(<$ty as PartialEq<str>>::eq(&from_str_slice, wire));
+          assert!(<$ty as PartialEq<&str>>::eq(&from_str_slice, &wire));
+          assert!(<str as PartialEq<$ty>>::eq(wire, &from_str_slice));
+          assert!(<&str as PartialEq<$ty>>::eq(&wire, &from_str_slice));
+        }
+        let other = <$ty>::from("custom_unknown_variant");
+        assert!(other.is_other());
+        assert_eq!(other.as_str(), "custom_unknown_variant");
+        assert_eq!(
+          <$ty>::from(Utf8Bytes::from_static("custom_unknown_variant")),
+          other
+        );
+        assert_eq!(
+          <$ty>::from(String::from("custom_unknown_variant")),
+          other
+        );
+        assert_eq!(<$ty>::from_str("custom_unknown_variant").unwrap(), other);
+      }};
+    }
+
+    check_open_enum!(ErrorId, [
+      "signature_malformed" => ErrorId::SignatureMalformed,
+      "signature_expired" => ErrorId::SignatureExpired,
+      "signature_verification_failed" => ErrorId::SignatureVerificationFailed,
+      "signed_message_invalid" => ErrorId::SignedMessageInvalid,
+      "signer_invalid" => ErrorId::SignerInvalid,
+      "input_too_long" => ErrorId::InputTooLong,
+      "invalid_fields" => ErrorId::InvalidFields,
+      "unspecified" => ErrorId::Unspecified,
+      "rate_limit_exceeded" => ErrorId::RateLimitExceeded,
+      "insufficient_balance" => ErrorId::InsufficientBalance,
+      "order_not_found" => ErrorId::OrderNotFound,
+      "position_not_found" => ErrorId::PositionNotFound,
+      "account_not_found" => ErrorId::AccountNotFound,
+      "book_not_found" => ErrorId::BookNotFound,
+      "invalid_builder_code" => ErrorId::InvalidBuilderCode,
+      "builder_code_not_supported_for_spot" => ErrorId::BuilderCodeNotSupportedForSpot,
+      "open_order_limit_reached" => ErrorId::OpenOrderLimitReached,
+    ]);
+    check_open_enum!(OrderStatus, [
+      "open" => OrderStatus::Open,
+      "partially_filled" => OrderStatus::PartiallyFilled,
+      "filled" => OrderStatus::Filled,
+      "cancelled" => OrderStatus::Cancelled,
+      "rejected" => OrderStatus::Rejected,
+      "expired" => OrderStatus::Expired,
+    ]);
+    check_open_enum!(OrderType, [
+      "limit" => OrderType::Limit,
+      "market" => OrderType::Market,
+      "stop_limit" => OrderType::StopLimit,
+      "stop_market" => OrderType::StopMarket,
+      "take_profit_limit" => OrderType::TakeProfitLimit,
+      "take_profit_market" => OrderType::TakeProfitMarket,
+    ]);
+    check_open_enum!(OrderEvent, [
+      "make" => OrderEvent::Make,
+      "cancel" => OrderEvent::Cancel,
+      "fulfill_limit" => OrderEvent::FulfillLimit,
+      "fulfill_market" => OrderEvent::FulfillMarket,
+      "adjust" => OrderEvent::Adjust,
+      "stop_create" => OrderEvent::StopCreate,
+      "stop_trigger" => OrderEvent::StopTrigger,
+    ]);
+    check_open_enum!(TriggerPriceType, [
+      "mark" => TriggerPriceType::Mark,
+      "mark_price" => TriggerPriceType::MarkPrice,
+      "last_trade_price" => TriggerPriceType::LastTradePrice,
+      "mid_price" => TriggerPriceType::MidPrice,
+      "oracle" => TriggerPriceType::Oracle,
+    ]);
+    check_open_enum!(StrategyType, [
+      "chase" => StrategyType::Chase,
+      "conditional" => StrategyType::Conditional,
+      "conditional_market" => StrategyType::ConditionalMarket,
+      "conditional_limit" => StrategyType::ConditionalLimit,
+      "oco" => StrategyType::Oco,
+      "trailing_stop" => StrategyType::TrailingStop,
+      "swarm" => StrategyType::Swarm,
+      "trigger_swarm" => StrategyType::TriggerSwarm,
+      "atomic" => StrategyType::Atomic,
+      "twap" => StrategyType::Twap,
+    ]);
+    check_open_enum!(StrategyStatus, [
+      "active" => StrategyStatus::Active,
+      "pending" => StrategyStatus::Pending,
+      "triggered" => StrategyStatus::Triggered,
+      "completed" => StrategyStatus::Completed,
+      "cancelled" => StrategyStatus::Cancelled,
+      "expired" => StrategyStatus::Expired,
+      "failed" => StrategyStatus::Failed,
+    ]);
+    check_open_enum!(TwapStatus, [
+      "active" => TwapStatus::Active,
+      "completed" => TwapStatus::Completed,
+      "cancelled" => TwapStatus::Cancelled,
+      "expired" => TwapStatus::Expired,
+      "failed" => TwapStatus::Failed,
+    ]);
+    check_open_enum!(PrivacyMode, [
+      "none" => PrivacyMode::None,
+      "private" => PrivacyMode::Private,
+      "anonymous" => PrivacyMode::Anonymous,
+    ]);
+    check_open_enum!(BalanceEventType, [
+      "deposit" => BalanceEventType::Deposit,
+      "withdraw" => BalanceEventType::Withdraw,
+      "trade" => BalanceEventType::Trade,
+      "funding" => BalanceEventType::Funding,
+      "liquidation" => BalanceEventType::Liquidation,
+      "transfer_in" => BalanceEventType::TransferIn,
+      "transfer_out" => BalanceEventType::TransferOut,
+      "rebate" => BalanceEventType::Rebate,
+      "builder_fee" => BalanceEventType::BuilderFee,
+      "print" => BalanceEventType::Print,
+      "lake_deposit" => BalanceEventType::LakeDeposit,
+      "lake_withdraw" => BalanceEventType::LakeWithdraw,
+    ]);
+    check_open_enum!(LiquidationType, [
+      "market_liquidation" => LiquidationType::Market,
+      "backstop_liquidation" => LiquidationType::Backstop,
+      "adl" => LiquidationType::Adl,
+      "spot_deleverage" => LiquidationType::SpotDeleverage,
+    ]);
   }
 }
 
@@ -1308,5 +1936,770 @@ mod serde_wire_tests {
     let cloid: ClientOrderId = serde_json::from_str(r#""ade""#).unwrap();
     assert_eq!(cloid.as_str(), "ade");
     assert!(!cloid.is_valid_uuid());
+  }
+
+  #[test]
+  fn open_enum_pubkey_field_loc_and_envelope_serde_edge_cases() {
+    // Open enum serialize, visit_string (from_value), unknown visit_string, and expecting().
+    assert_eq!(
+      serde_json::to_string(&ErrorId::OrderNotFound).unwrap(),
+      r#""order_not_found""#
+    );
+    assert_eq!(
+      serde_json::from_value::<ErrorId>(serde_json::json!("order_not_found")).unwrap(),
+      ErrorId::OrderNotFound
+    );
+    let owned_unknown = serde_json::from_value::<ErrorId>(serde_json::json!("future_owned_err"));
+    #[cfg(feature = "strict-serde")]
+    assert!(owned_unknown.is_err());
+    #[cfg(not(feature = "strict-serde"))]
+    assert_eq!(owned_unknown.unwrap().as_str(), "future_owned_err");
+    assert!(serde_json::from_str::<ErrorId>("123").is_err());
+
+    // SolanaPubkey expecting + visit_string (valid & invalid).
+    assert!(serde_json::from_str::<SolanaPubkey>("123").is_err());
+    assert_eq!(
+      serde_json::from_value::<SolanaPubkey>(serde_json::json!(MAIN_ACCOUNT))
+        .unwrap()
+        .as_str(),
+      MAIN_ACCOUNT
+    );
+    assert!(serde_json::from_value::<SolanaPubkey>(serde_json::json!("bad")).is_err());
+
+    // FieldLocSegment serialize, expecting, visit_string, visit_i64 (valid & negative).
+    let seg_key = FieldLocSegment::Key(Utf8Bytes::from_static("body"));
+    let seg_idx = FieldLocSegment::Index(2);
+    assert_eq!(serde_json::to_string(&seg_key).unwrap(), r#""body""#);
+    assert_eq!(serde_json::to_string(&seg_idx).unwrap(), "2");
+    assert!(serde_json::from_str::<FieldLocSegment>("true").is_err());
+    assert_eq!(
+      serde_json::from_value::<FieldLocSegment>(serde_json::json!("body")).unwrap(),
+      seg_key
+    );
+    assert!(serde_json::from_str::<FieldLocSegment>("-1").is_err());
+    let from_pos_i64 = FieldLocSegment::deserialize(serde::de::value::I64Deserializer::<
+      serde_json::Error,
+    >::new(5))
+    .unwrap();
+    assert_eq!(from_pos_i64, FieldLocSegment::Index(5));
+
+    // ApiResponse missing error message fallback and MissingData.
+    let err_no_msg: ApiResponse<u64> = serde_json::from_str(r#"{"success":false}"#).unwrap();
+    assert_eq!(
+      err_no_msg.into_data().unwrap_err().unwrap_api().message(),
+      "unknown Pacifica API error"
+    );
+    let err_no_msg2: ApiResponse<u64> = serde_json::from_str(r#"{"success":false}"#).unwrap();
+    assert_eq!(
+      err_no_msg2
+        .into_optional_data()
+        .unwrap_err()
+        .unwrap_api()
+        .message(),
+      "unknown Pacifica API error"
+    );
+    let ok_null: ApiResponse<u64> =
+      serde_json::from_str(r#"{"success":true,"data":null}"#).unwrap();
+    assert_eq!(
+      ok_null.clone().into_data().unwrap_err(),
+      crate::EnvelopeError::MissingData
+    );
+    assert_eq!(ok_null.into_optional_data().unwrap(), None);
+  }
+
+  #[test]
+  fn buffered_value_and_deserializer_exhaustive() {
+    use core::fmt;
+    use std::{string::String, vec::Vec};
+
+    use serde::de::{Error as DeError, Visitor};
+
+    use crate::utils::serde::BufferedValue;
+
+    enum MockDe {
+      Expecting,
+      I128(i128),
+      U128(u128),
+      Char(char),
+      Bytes(&'static [u8]),
+      ByteBuf(Vec<u8>),
+      None,
+      SomeU64(u64),
+      NewtypeU64(u64),
+    }
+
+    impl<'de> serde::Deserializer<'de> for MockDe {
+      type Error = serde::de::value::Error;
+
+      fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self {
+          Self::Expecting => Err(Self::Error::invalid_type(
+            serde::de::Unexpected::Other("unsupported"),
+            &visitor,
+          )),
+          Self::I128(v) => visitor.visit_i128(v),
+          Self::U128(v) => visitor.visit_u128(v),
+          Self::Char(v) => visitor.visit_char(v),
+          Self::Bytes(v) => visitor.visit_bytes(v),
+          Self::ByteBuf(v) => visitor.visit_byte_buf(v),
+          Self::None => visitor.visit_none(),
+          Self::SomeU64(v) => {
+            visitor.visit_some(serde::de::value::U64Deserializer::<Self::Error>::new(v))
+          }
+          Self::NewtypeU64(v) => {
+            visitor.visit_newtype_struct(serde::de::value::U64Deserializer::<Self::Error>::new(v))
+          }
+        }
+      }
+
+      serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+      }
+    }
+
+    struct ByteBufTarget(Vec<u8>);
+
+    impl<'de> Deserialize<'de> for ByteBufTarget {
+      fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BytesVisitor;
+
+        impl Visitor<'_> for BytesVisitor {
+          type Value = ByteBufTarget;
+
+          fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("byte buffer")
+          }
+
+          fn visit_byte_buf<E: DeError>(self, v: Vec<u8>) -> Result<Self::Value, E> {
+            Ok(ByteBufTarget(v))
+          }
+        }
+
+        deserializer.deserialize_byte_buf(BytesVisitor)
+      }
+    }
+
+    #[derive(Debug, PartialEq, Eq, Deserialize)]
+    struct WrapU64(u64);
+
+    assert!(BufferedValue::deserialize(MockDe::Expecting).is_err());
+
+    let null_from_json: BufferedValue = serde_json::from_str("null").unwrap();
+    null_from_json
+      .deserialize_into::<(), serde_json::Error>()
+      .unwrap();
+
+    let null_from_none = BufferedValue::deserialize(MockDe::None).unwrap();
+    assert_eq!(
+      null_from_none
+        .deserialize_into::<Option<u64>, serde_json::Error>()
+        .unwrap(),
+      None
+    );
+
+    let some_u64 = BufferedValue::deserialize(MockDe::SomeU64(7)).unwrap();
+    assert_eq!(
+      some_u64
+        .deserialize_into::<Option<u64>, serde_json::Error>()
+        .unwrap(),
+      Some(7)
+    );
+
+    let newtype_u64 = BufferedValue::deserialize(MockDe::NewtypeU64(8)).unwrap();
+    assert_eq!(
+      newtype_u64
+        .deserialize_into::<WrapU64, serde_json::Error>()
+        .unwrap(),
+      WrapU64(8)
+    );
+
+    let neg_i64: BufferedValue = serde_json::from_str("-42").unwrap();
+    assert_eq!(
+      neg_i64
+        .deserialize_into::<i64, serde_json::Error>()
+        .unwrap(),
+      -42
+    );
+
+    let v_i128 = BufferedValue::deserialize(MockDe::I128(-99)).unwrap();
+    assert_eq!(
+      v_i128
+        .deserialize_into::<i128, serde_json::Error>()
+        .unwrap(),
+      -99
+    );
+
+    let v_u128 = BufferedValue::deserialize(MockDe::U128(99)).unwrap();
+    assert_eq!(
+      v_u128
+        .deserialize_into::<u128, serde_json::Error>()
+        .unwrap(),
+      99
+    );
+
+    let v_f64: BufferedValue = serde_json::from_str("1.25").unwrap();
+    let got_f64: f64 = v_f64.deserialize_into::<f64, serde_json::Error>().unwrap();
+    assert!((got_f64 - 1.25).abs() < f64::EPSILON);
+
+    let v_char = BufferedValue::deserialize(MockDe::Char('x')).unwrap();
+    assert_eq!(
+      v_char
+        .deserialize_into::<char, serde_json::Error>()
+        .unwrap(),
+      'x'
+    );
+
+    let v_str: BufferedValue = serde_json::from_value(serde_json::json!("owned")).unwrap();
+    assert_eq!(
+      v_str
+        .deserialize_into::<String, serde_json::Error>()
+        .unwrap(),
+      "owned"
+    );
+
+    let v_bytes = BufferedValue::deserialize(MockDe::Bytes(b"ab")).unwrap();
+    assert_eq!(
+      v_bytes
+        .deserialize_into::<ByteBufTarget, serde_json::Error>()
+        .unwrap()
+        .0,
+      b"ab"
+    );
+
+    let v_byte_buf = BufferedValue::deserialize(MockDe::ByteBuf(std::vec![3, 4])).unwrap();
+    assert_eq!(
+      v_byte_buf
+        .deserialize_into::<ByteBufTarget, serde_json::Error>()
+        .unwrap()
+        .0,
+      std::vec![3, 4]
+    );
+
+    let v_seq: BufferedValue = serde_json::from_str("[1,2,3]").unwrap();
+    assert_eq!(
+      v_seq
+        .deserialize_into::<Vec<u64>, serde_json::Error>()
+        .unwrap(),
+      std::vec![1, 2, 3]
+    );
+
+    // Enum fallback arm on non-string/non-map BufferedValue + IgnoredAny + IntoDeserializer.
+    assert!(
+      BufferedValue::U64(9)
+        .deserialize_into::<OrderSide, serde_json::Error>()
+        .is_err()
+    );
+    let _ = BufferedValue::U64(9)
+      .deserialize_into::<serde::de::IgnoredAny, serde_json::Error>()
+      .unwrap();
+    let _ =
+      <BufferedValue as serde::de::IntoDeserializer<'static, serde_json::Error>>::into_deserializer(
+        BufferedValue::Null,
+      );
+  }
+
+  #[test]
+  fn ws_subscribe_source_and_request_exhaustive_serde() {
+    use crate::ws::{
+      WsAccountSubscription, WsBookSubscription, WsCandleSubscription, WsSymbolSubscription,
+    };
+
+    let pk = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let sym_sub = WsSymbolSubscription::new(Symbol::from_static("BTC"));
+    let candle_sub = WsCandleSubscription::new(Symbol::from_static("BTC"), CandleInterval::M5);
+    let acct_sub = WsAccountSubscription::new(pk);
+
+    let all_sources = [
+      WsSubscribeSource::Prices,
+      WsSubscribeSource::Book(WsBookSubscription::new(Symbol::from_static("BTC"))),
+      WsSubscribeSource::Book(
+        WsBookSubscription::new(Symbol::from_static("BTC")).with_agg_level(10),
+      ),
+      WsSubscribeSource::Bbo(sym_sub.clone()),
+      WsSubscribeSource::Trades(sym_sub),
+      WsSubscribeSource::Candle(candle_sub.clone()),
+      WsSubscribeSource::MarkPriceCandle(candle_sub),
+      WsSubscribeSource::AccountMargin(acct_sub.clone()),
+      WsSubscribeSource::AccountLeverage(acct_sub.clone()),
+      WsSubscribeSource::AccountInfo(acct_sub.clone()),
+      WsSubscribeSource::AccountPositions(acct_sub.clone()),
+      WsSubscribeSource::AccountOrderUpdates(acct_sub.clone()),
+      WsSubscribeSource::AccountOrderStrategyUpdates(acct_sub.clone()),
+      WsSubscribeSource::AccountTwapOrders(acct_sub.clone()),
+      WsSubscribeSource::AccountTwapOrderUpdates(acct_sub.clone()),
+      WsSubscribeSource::AccountTrades(acct_sub.clone()),
+      WsSubscribeSource::AccountTransfers(acct_sub.clone()),
+      WsSubscribeSource::AccountLiquidations(acct_sub),
+    ];
+
+    for src in all_sources {
+      let json = serde_json::to_string(&src).unwrap();
+      let decoded: WsSubscribeSource = serde_json::from_str(&json).unwrap();
+      assert_eq!(decoded, src);
+    }
+
+    // WsSubscribeSource expecting, duplicate fields, missing fields, unknown source, extra fields.
+    assert!(serde_json::from_str::<WsSubscribeSource>("123").is_err());
+    for bad in [
+      r#"{}"#,
+      r#"{"source":"prices","source":"prices"}"#,
+      r#"{"source":"bbo","symbol":"BTC","symbol":"ETH"}"#,
+      r#"{"source":"book","symbol":"BTC","agg_level":1,"agg_level":10}"#,
+      r#"{"source":"candle","symbol":"BTC","interval":"1m","interval":"5m"}"#,
+      r#"{"source":"account_info","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","account":"9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu"}"#,
+      r#"{"source":"unknown_source"}"#,
+      r#"{"source":"book"}"#,
+      r#"{"source":"bbo"}"#,
+      r#"{"source":"trades"}"#,
+      r#"{"source":"candle","symbol":"BTC"}"#,
+      r#"{"source":"mark_price_candle","symbol":"BTC"}"#,
+      r#"{"source":"account_margin"}"#,
+      r#"{"source":"account_leverage"}"#,
+      r#"{"source":"account_info"}"#,
+      r#"{"source":"account_positions"}"#,
+      r#"{"source":"account_order_updates"}"#,
+      r#"{"source":"account_order_strategy_updates"}"#,
+      r#"{"source":"account_twap_orders"}"#,
+      r#"{"source":"account_twap_order_updates"}"#,
+      r#"{"source":"account_trades"}"#,
+      r#"{"source":"account_transfers"}"#,
+      r#"{"source":"account_liquidations"}"#,
+    ] {
+      assert!(
+        serde_json::from_str::<WsSubscribeSource>(bad).is_err(),
+        "expected error for source json: {bad}"
+      );
+    }
+
+    // Unknown field & misplaced fields on each source family.
+    for extra in [
+      r#"{"source":"prices","unknown":1}"#,
+      r#"{"source":"prices","agg_level":1}"#,
+      r#"{"source":"prices","interval":"1m"}"#,
+      r#"{"source":"prices","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"}"#,
+      r#"{"source":"book","symbol":"BTC","interval":"1m"}"#,
+      r#"{"source":"book","symbol":"BTC","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"}"#,
+      r#"{"source":"bbo","symbol":"BTC","agg_level":1}"#,
+      r#"{"source":"trades","symbol":"BTC","interval":"1m"}"#,
+      r#"{"source":"trades","symbol":"BTC","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"}"#,
+      r#"{"source":"candle","symbol":"BTC","interval":"1m","agg_level":1}"#,
+      r#"{"source":"mark_price_candle","symbol":"BTC","interval":"1m","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"}"#,
+      r#"{"source":"account_info","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","symbol":"BTC"}"#,
+      r#"{"source":"account_margin","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","agg_level":1}"#,
+      r#"{"source":"account_trades","account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","interval":"1m"}"#,
+    ] {
+      let res = serde_json::from_str::<WsSubscribeSource>(extra);
+      #[cfg(feature = "strict-serde")]
+      assert!(res.is_err(), "expected strict-serde error for: {extra}");
+      #[cfg(not(feature = "strict-serde"))]
+      assert!(res.is_ok(), "expected permissive ok for: {extra}");
+    }
+
+    // WsRequest: Subscribe, Unsubscribe (normal + reversed), Ping (with params normal + reversed),
+    // Action (all 6 variants normal + reversed + serialize roundtrip).
+    let unsub_normal: WsRequest =
+      serde_json::from_str(r#"{"method":"unsubscribe","params":{"source":"prices"}}"#).unwrap();
+    let unsub_rev: WsRequest =
+      serde_json::from_str(r#"{"params":{"source":"prices"},"method":"unsubscribe"}"#).unwrap();
+    assert_eq!(unsub_normal, unsub_rev);
+    assert_eq!(
+      serde_json::from_str::<WsRequest>(&serde_json::to_string(&unsub_normal).unwrap()).unwrap(),
+      unsub_normal
+    );
+
+    let sub_normal: WsRequest =
+      serde_json::from_str(r#"{"method":"subscribe","params":{"source":"prices"}}"#).unwrap();
+    assert_eq!(
+      serde_json::from_str::<WsRequest>(&serde_json::to_string(&sub_normal).unwrap()).unwrap(),
+      sub_normal
+    );
+
+    let ping_with_params: WsRequest =
+      serde_json::from_str(r#"{"method":"ping","params":{}}"#).unwrap();
+    let ping_params_first: WsRequest =
+      serde_json::from_str(r#"{"params":{},"method":"ping"}"#).unwrap();
+    assert_eq!(ping_with_params, WsRequest::Ping);
+    assert_eq!(ping_params_first, WsRequest::Ping);
+
+    let action_payloads = [
+      r#"{"create_order":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"symbol":"BTC","price":"100000","amount":"0.1","side":"bid","tif":"GTC"}}"#,
+      r#"{"create_market_order":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"symbol":"BTC","amount":"0.1","side":"bid","slippage_percent":"0.5"}}"#,
+      r#"{"edit_order":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"symbol":"BTC","price":"100500","amount":"0.2","order_id":42}}"#,
+      r#"{"cancel_order":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"symbol":"BTC","order_id":42}}"#,
+      r#"{"cancel_all_orders":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"all_symbols":true,"exclude_reduce_only":false}}"#,
+      r#"{"batch_order":{"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","signature":"1111111111111111111111111111111111111111111111111111111111111111","timestamp":1749223025396,"orders":[{"action":"create_order","symbol":"BTC","side":"bid","price":"100000","amount":"0.1","tif":"GTC"}]}}"#,
+    ];
+    for params in action_payloads {
+      let id_first =
+        std::format!(r#"{{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","params":{params}}}"#);
+      let params_first =
+        std::format!(r#"{{"params":{params},"id":"660065de-8f32-46ad-ba1e-83c93d3e3966"}}"#);
+      let a: WsRequest = serde_json::from_str(&id_first).unwrap();
+      let b: WsRequest = serde_json::from_str(&params_first).unwrap();
+      assert_eq!(a, b);
+      let rt: WsRequest = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+      assert_eq!(rt, a);
+    }
+
+    // WsRequest errors: expecting, duplicates, mixed id+method, missing params, empty, unknown field.
+    for bad in [
+      "123",
+      "{}",
+      r#"{"method":"ping","method":"ping"}"#,
+      r#"{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","id":"660065de-8f32-46ad-ba1e-83c93d3e3966"}"#,
+      r#"{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","method":"ping"}"#,
+      r#"{"method":"ping","params":{},"params":{}}"#,
+      r#"{"method":"subscribe"}"#,
+      r#"{"method":"unsubscribe"}"#,
+      r#"{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966"}"#,
+    ] {
+      assert!(
+        serde_json::from_str::<WsRequest>(bad).is_err(),
+        "expected error for request json: {bad}"
+      );
+    }
+    let req_extra = serde_json::from_str::<WsRequest>(r#"{"method":"ping","extra":1}"#);
+    #[cfg(feature = "strict-serde")]
+    assert!(req_extra.is_err());
+    #[cfg(not(feature = "strict-serde"))]
+    assert_eq!(req_extra.unwrap(), WsRequest::Ping);
+  }
+
+  #[test]
+  fn ws_message_all_21_variants_roundtrip_reversed_and_errors() {
+    let channel_cases = [
+      ("subscribe", r#"{"source":"bbo","symbol":"BTC"}"#),
+      ("unsubscribe", r#"{"source":"prices"}"#),
+      ("pong", r#"{}"#),
+      (
+        "prices",
+        r#"[{"symbol":"BTC","mark":"87185.5","mid":"87185.5","oracle":"87180.12","funding":"0.0000125","next_funding":"0.0000150","open_interest":"1234567.89","volume_24h":"98765432.10","yesterday_price":"86000","timestamp":1764133203991}]"#,
+      ),
+      (
+        "book",
+        r#"{"s":"BTC","l":[[{"p":"87185","a":"1.234","n":3}],[{"p":"87186","a":"0.567","n":2}]],"t":1764133203991,"li":18450249002}"#,
+      ),
+      (
+        "bbo",
+        r#"{"s":"BTC","i":1234567890,"li":18450249002,"t":1764133203991,"b":"87185","B":"1.234","a":"87186","A":"0.567"}"#,
+      ),
+      (
+        "trades",
+        r#"[{"h":55,"s":"SOL","a":"10","p":"150.25","d":"open_long","tc":"normal","t":1764133203991,"li":999,"it":0}]"#,
+      ),
+      (
+        "candle",
+        r#"{"t":1748954160000,"T":1748954220000,"s":"BTC","i":"1m","o":"105376","c":"105376","h":"105376","l":"105376","v":"0.00022","n":2}"#,
+      ),
+      (
+        "mark_price_candle",
+        r#"{"t":1748954160000,"T":1748954220000,"s":"BTC","i":"1m","o":"105370","c":"105375","h":"105380","l":"105365"}"#,
+      ),
+      (
+        "account_margin",
+        r#"{"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"BTC","i":true,"t":1764133203991}"#,
+      ),
+      (
+        "account_leverage",
+        r#"{"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"BTC","l":12,"t":1764133203991}"#,
+      ),
+      (
+        "account_info",
+        r#"{"ae":"10500","as":"9000","aw":"8500","b":"10000","f":1,"t":1764133203991}"#,
+      ),
+      (
+        "account_positions",
+        r#"[{"s":"BTC","d":"bid","a":"1.5","p":"100000","i":false,"t":1764133203991}]"#,
+      ),
+      (
+        "account_order_updates",
+        r#"[{"i":123,"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"BTC","d":"bid","p":"0","ip":"100000","a":"0.1","f":"0","oe":"make","os":"open","ot":"limit","r":false,"ct":1764133203991,"ut":1764133203991,"li":18450249003}]"#,
+      ),
+      (
+        "account_order_strategy_updates",
+        r#"[{"strategy_id":7,"strategy_type":"chase","status":"active","symbol":"BTC","reason":"started","updated_at":1764133203991}]"#,
+      ),
+      (
+        "account_twap_orders",
+        r#"[{"twap_order_id":11,"symbol":"ETH","side":"bid","initial_amount":"10","filled_amount":"2","duration_seconds":3600,"status":"active","created_at":1764133200000,"updated_at":1764133203991}]"#,
+      ),
+      (
+        "account_twap_order_updates",
+        r#"[{"twap_order_id":11,"symbol":"ETH","side":"bid","filled_amount":"3","clip_order_id":999,"status":"active","updated_at":1764133203991}]"#,
+      ),
+      (
+        "account_trades",
+        r#"[{"h":19329801,"i":315293920,"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"BTC","p":"100000","a":"0.1","f":"0.01","n":"5.0","te":"fulfill_maker","ts":"open_long","tc":"normal","t":1764133203991,"li":1001}]"#,
+      ),
+      (
+        "account_transfers",
+        r#"[{"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"USDC","a":"500","et":"deposit","t":1764133203991}]"#,
+      ),
+      (
+        "account_liquidations",
+        r#"[{"u":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","s":"BTC","d":"bid","a":"0.5","p":"80000","lt":"market_liquidation","t":1764133203991}]"#,
+      ),
+    ];
+
+    for (ch, data) in channel_cases {
+      let normal_json = std::format!(r#"{{"channel":"{ch}","data":{data}}}"#);
+      let rev_json = std::format!(r#"{{"data":{data},"channel":"{ch}"}}"#);
+      let normal: WsMessage = serde_json::from_str(&normal_json).unwrap();
+      let rev: WsMessage = serde_json::from_str(&rev_json).unwrap();
+      assert_eq!(normal, rev, "channel={ch}");
+      assert_eq!(normal.channel_name(), Some(ch));
+      let serialized = serde_json::to_string(&normal).unwrap();
+      let rt: WsMessage = serde_json::from_str(&serialized).unwrap();
+      assert_eq!(rt, normal, "roundtrip channel={ch}");
+    }
+
+    // ActionResponse: code-first with data, serialize roundtrip, channel_name() == None.
+    let rpc_normal: WsMessage = serde_json::from_str(
+      r#"{"code":200,"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","t":1749223026120,"type":"create_order","data":{"i":123,"s":"BTC"},"rl":{"r":9994,"q":10000,"t":1000}}"#,
+    )
+    .unwrap();
+    assert_eq!(rpc_normal.channel_name(), None);
+    let rpc_rt: WsMessage =
+      serde_json::from_str(&serde_json::to_string(&rpc_normal).unwrap()).unwrap();
+    assert_eq!(rpc_rt, rpc_normal);
+
+    // WsMessage errors: expecting, empty, missing data, unknown channel (3 paths), mixed fields, duplicates.
+    for bad in [
+      "123",
+      "{}",
+      r#"{"channel":"bbo"}"#,
+      r#"{"channel":"unknown_ch"}"#,
+      r#"{"channel":"unknown_ch","data":{}}"#,
+      r#"{"data":{},"channel":"unknown_ch"}"#,
+      r#"{"code":200,"channel":"pong"}"#,
+      r#"{"channel":"pong","data":{},"data":{}}"#,
+      r#"{"code":200,"code":200}"#,
+      r#"{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","id":"660065de-8f32-46ad-ba1e-83c93d3e3966"}"#,
+      r#"{"channel":"pong","id":"660065de-8f32-46ad-ba1e-83c93d3e3966"}"#,
+      r#"{"type":"create_order","type":"create_order"}"#,
+      r#"{"channel":"pong","type":"create_order"}"#,
+      r#"{"t":1,"t":2}"#,
+      r#"{"channel":"pong","t":1}"#,
+      r#"{"err":"a","err":"b"}"#,
+      r#"{"channel":"pong","err":"a"}"#,
+      r#"{"rl":{"r":1,"q":1,"t":1},"rl":{"r":1,"q":1,"t":1}}"#,
+      r#"{"channel":"pong","rl":{"r":1,"q":1,"t":1}}"#,
+      r#"{"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","t":1,"type":"create_order"}"#,
+      r#"{"code":200,"t":1,"type":"create_order"}"#,
+      r#"{"code":200,"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","t":1}"#,
+      r#"{"code":200,"id":"660065de-8f32-46ad-ba1e-83c93d3e3966","type":"create_order"}"#,
+    ] {
+      assert!(
+        serde_json::from_str::<WsMessage>(bad).is_err(),
+        "expected error for message json: {bad}"
+      );
+    }
+
+    let msg_extra = serde_json::from_str::<WsMessage>(r#"{"channel":"pong","extra":1}"#);
+    #[cfg(feature = "strict-serde")]
+    assert!(msg_extra.is_err());
+    #[cfg(not(feature = "strict-serde"))]
+    assert_eq!(msg_extra.unwrap(), WsMessage::Pong);
+  }
+
+  #[test]
+  fn remaining_rest_models_roundtrip_and_strict_serde() {
+    use crate::rest::{
+      account::{
+        AccountFundingHistoryItem, AccountLoanInfo, ApiKeyInfo, ApproveBuilderCodeRequest,
+        BalanceHistoryItem, BindAgentWalletRequest, CreateApiKeyRequest, EquityHistoryPoint,
+        NotificationItem, RevokeApiKeyRequest, RevokeBuilderCodeRequest, SpotBalanceItem,
+        SpotTransferHistoryItem, SpotWithdrawRequest, SubaccountInfo,
+        SubaccountSpotTransferRequest, SubaccountTransferRequest, UpdateAccountSettingsRequest,
+        UpdateAutoLendingRequest, UpdateIsolatedMarginRequest, UpdateLeverageRequest,
+        UpdateMarginModeRequest, UpdateSpotSettingsRequest, WithdrawRequest,
+      },
+      trading::{CancelTwapOrder, CreateTwapOrder, OrderStrategyTimelineEvent, PrintOrder},
+      vault::{
+        ClaimLakeManagerRequest, ClaimLakeReferralCodeRequest, LakeDepositRequest,
+        LakeMaxLeverageRequest, LakeWhitelistRequest, LakeWithdrawRequest,
+        UpdateLakeDepositCapRequest,
+      },
+    };
+
+    macro_rules! roundtrip {
+      ($val:expr, $ty:ty) => {{
+        let original: $ty = $val;
+        let json = serde_json::to_string(&original).unwrap();
+        let decoded: $ty = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, original);
+      }};
+    }
+
+    let pk = SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap();
+    let other_pk = SolanaPubkey::try_new(AGENT_WALLET).unwrap();
+
+    roundtrip!(
+      ApproveBuilderCodeRequest::new(BuilderCode::from_static("MYCODE"), Decimal::ONE),
+      ApproveBuilderCodeRequest
+    );
+    roundtrip!(
+      RevokeBuilderCodeRequest::new(BuilderCode::from_static("MYCODE")),
+      RevokeBuilderCodeRequest
+    );
+    roundtrip!(
+      BindAgentWalletRequest::new(other_pk.clone()),
+      BindAgentWalletRequest
+    );
+    roundtrip!(
+      CreateApiKeyRequest::new().with_label(Utf8Bytes::from_static("bot")),
+      CreateApiKeyRequest
+    );
+    roundtrip!(RevokeApiKeyRequest::new("pk_live_123"), RevokeApiKeyRequest);
+    roundtrip!(
+      UpdateLeverageRequest::new(Symbol::from_static("BTC"), 20),
+      UpdateLeverageRequest
+    );
+    roundtrip!(
+      UpdateMarginModeRequest::new(Symbol::from_static("BTC"), true),
+      UpdateMarginModeRequest
+    );
+    roundtrip!(
+      UpdateIsolatedMarginRequest::new(Symbol::from_static("BTC"), Decimal::TEN),
+      UpdateIsolatedMarginRequest
+    );
+    roundtrip!(
+      WithdrawRequest::new(Decimal::TEN).with_totp_code(Utf8Bytes::from_static("123456")),
+      WithdrawRequest
+    );
+    roundtrip!(
+      SpotWithdrawRequest::new(Symbol::from_static("SOL"), Decimal::ONE)
+        .with_destination(other_pk.clone()),
+      SpotWithdrawRequest
+    );
+    roundtrip!(
+      UpdateSpotSettingsRequest::new(Symbol::from_static("SOL"), true),
+      UpdateSpotSettingsRequest
+    );
+    roundtrip!(
+      UpdateAutoLendingRequest::new(true),
+      UpdateAutoLendingRequest
+    );
+    roundtrip!(
+      UpdateAccountSettingsRequest::new()
+        .with_privacy_mode(crate::PrivacyMode::Private)
+        .with_auto_lend_disabled(false),
+      UpdateAccountSettingsRequest
+    );
+    roundtrip!(
+      SubaccountTransferRequest::new(other_pk.clone(), Decimal::TEN),
+      SubaccountTransferRequest
+    );
+    roundtrip!(
+      SubaccountSpotTransferRequest::new(other_pk, Symbol::from_static("SOL"), Decimal::ONE),
+      SubaccountSpotTransferRequest
+    );
+    roundtrip!(
+      CreateTwapOrder::new(
+        Symbol::from_static("BTC"),
+        OrderSide::Bid,
+        Decimal::TEN,
+        Decimal::ONE,
+        3_600
+      )
+      .with_randomize(true)
+      .with_reduce_only(false),
+      CreateTwapOrder
+    );
+    roundtrip!(
+      CancelTwapOrder::new(Symbol::from_static("BTC")).with_twap_order_id(TwapId::new(9)),
+      CancelTwapOrder
+    );
+    roundtrip!(
+      ClaimLakeReferralCodeRequest::new(pk.clone(), "REF1"),
+      ClaimLakeReferralCodeRequest
+    );
+    roundtrip!(
+      LakeDepositRequest::new(pk.clone(), Decimal::TEN),
+      LakeDepositRequest
+    );
+    roundtrip!(
+      ClaimLakeManagerRequest::new(pk.clone()),
+      ClaimLakeManagerRequest
+    );
+    roundtrip!(
+      LakeWithdrawRequest::new(pk.clone(), Decimal::TEN),
+      LakeWithdrawRequest
+    );
+    roundtrip!(
+      UpdateLakeDepositCapRequest::new(pk.clone(), Decimal::from(500_u32)),
+      UpdateLakeDepositCapRequest
+    );
+    roundtrip!(
+      LakeWhitelistRequest::new(pk.clone(), ThinVec::empty()),
+      LakeWhitelistRequest
+    );
+    roundtrip!(
+      LakeMaxLeverageRequest::new(pk, Symbol::from_static("BTC")).with_max_leverage(10),
+      LakeMaxLeverageRequest
+    );
+
+    // Read models decode + serialize roundtrip.
+    let api_key: ApiKeyInfo =
+      serde_json::from_str(r#"{"api_key":"k1","label":"bot","tier":1,"created_at":100}"#).unwrap();
+    roundtrip!(api_key, ApiKeyInfo);
+    let funding_item: AccountFundingHistoryItem = serde_json::from_str(
+      r#"{"symbol":"BTC","side":"bid","amount":"1","payout":"0.5","rate":"0.0001","created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(funding_item, AccountFundingHistoryItem);
+    let eq_pt: EquityHistoryPoint =
+      serde_json::from_str(r#"{"account_equity":"1000","pnl":"50","timestamp":100}"#).unwrap();
+    roundtrip!(eq_pt, EquityHistoryPoint);
+    let bal_item: BalanceHistoryItem = serde_json::from_str(
+      r#"{"amount":"100","balance":"1100","event_type":"deposit","created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(bal_item, BalanceHistoryItem);
+    let loan_info: AccountLoanInfo = serde_json::from_str(
+      r#"{"asset":"USDC","borrowed_amount":"10","supplied_amount":"20","accrued_borrow_interest":"0.1","accrued_lend_interest":"0.2"}"#,
+    )
+    .unwrap();
+    roundtrip!(loan_info, AccountLoanInfo);
+    let spot_bal: SpotBalanceItem =
+      serde_json::from_str(r#"{"symbol":"SOL","total":"10","available":"8","locked":"2"}"#)
+        .unwrap();
+    roundtrip!(spot_bal, SpotBalanceItem);
+    let spot_xfer: SpotTransferHistoryItem = serde_json::from_str(
+      r#"{"symbol":"SOL","amount":"1","status":"confirmed","created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(spot_xfer, SpotTransferHistoryItem);
+    let sub_info: SubaccountInfo = serde_json::from_str(
+      r#"{"subaccount":"9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu","balance":"100","fee_level":1,"created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(sub_info, SubaccountInfo);
+    let notif: NotificationItem = serde_json::from_str(
+      r#"{"id":1,"title":"Fill","message":"Order filled","read":false,"created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(notif, NotificationItem);
+    let timeline: OrderStrategyTimelineEvent = serde_json::from_str(
+      r#"{"strategy_id":7,"event":"triggered","order_id":99,"detail":"ok","created_at":100}"#,
+    )
+    .unwrap();
+    roundtrip!(timeline, OrderStrategyTimelineEvent);
+    let print_order: PrintOrder = serde_json::from_str(
+      r#"{"order_id":1,"symbol":"BTC","side":"bid","amount":"100","target_price":"95000","leverage":5,"premium_earned":"12.5","status":"active","created_at":100,"updated_at":200}"#,
+    )
+    .unwrap();
+    roundtrip!(print_order, PrintOrder);
+
+    // Strict-serde rejects unknown fields on REST structs.
+    let unknown_field_res = serde_json::from_str::<UpdateAutoLendingRequest>(
+      r#"{"auto_lend_disabled":true,"unexpected_key":1}"#,
+    );
+    #[cfg(feature = "strict-serde")]
+    assert!(unknown_field_res.is_err());
+    #[cfg(not(feature = "strict-serde"))]
+    assert!(unknown_field_res.unwrap().auto_lend_disabled());
   }
 }
