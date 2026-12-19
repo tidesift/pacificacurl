@@ -24,7 +24,7 @@ workspace architecture covering perpetuals, spot, RFQ execution, unified margin,
 
 | Crate | Role |
 |-------|------|
-| [`pacificacurl`] | Umbrella facade re-exporting `pacificacurl-types` and `pacificacurl-proto`, plus future HTTP/WebSocket drivers and CLI |
+| [`pacificacurl`] | Umbrella facade re-exporting `pacificacurl-types`, `pacificacurl-proto`, and optional `tidecurl-transport` sync/async HTTP (`ureq` / `reqwest`) and WebSocket (`tungstenite` / `tokio-tungstenite`) clients |
 | [`pacificacurl-proto`] | Transport-blind Sans-I/O protocol core (endpoint resolution, typed REST codecs, cursor pagination, rate-limit tracking, WS state machines, and Ed25519 / Solana Anchor instruction builders) |
 | [`pacificacurl-types`] | Pure `no_std` wire data models and `serde` / `strict-serde` codecs for Pacifica's REST and WebSocket APIs |
 
