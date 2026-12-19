@@ -398,8 +398,9 @@ fn http_clients_sync_async_accessors_codecs_rate_limits_and_errors() {
   assert!(!format!("{async_client:?}").contains("async-secret"));
   let _ = async_client.transport_mut();
 
-  let exec_fut =
-    async_client.execute_with_codec(&GetMarketInfo::new(), &DefaultJsonCodec::default());
+  let market_info_op = GetMarketInfo::new();
+  let codec = DefaultJsonCodec::default();
+  let exec_fut = async_client.execute_with_codec(&market_info_op, &codec);
   assert_send(&exec_fut);
   let markets2 = block_on(exec_fut).unwrap();
   assert_eq!(markets2.len(), 1);
