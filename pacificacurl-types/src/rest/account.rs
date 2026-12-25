@@ -10,8 +10,42 @@ use vitrina::View;
 use crate::{
   decimal::Decimal,
   enums::{BalanceEventType, OrderSide, PrivacyMode},
-  ids::{BuilderCode, SolanaPubkey, SolanaSignature, Symbol, TimestampMs},
+  ids::{BuilderCode, HistoryId, LastId, SolanaPubkey, SolanaSignature, Symbol, TimestampMs},
 };
+
+/// Per-asset spot balance entry returned inside [`AccountInfo::spot_balances`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct AccountSpotBalance {
+  /// Spot asset symbol.
+  symbol: Symbol,
+  /// Total spot asset quantity held.
+  amount: Decimal,
+  /// Quantity currently available to withdraw.
+  available_to_withdraw: Decimal,
+  /// Quantity held in pending status.
+  pending_balance: Decimal,
+  /// USD value of withdrawals and outbound subaccount transfers made since 00:00 UTC.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  daily_withdraw_amount_usd: Option<Decimal>,
+  /// Effective deposit cap in USD for this spot asset.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  effective_daily_deposit_limit_usd: Option<Decimal>,
+  /// Effective daily withdrawal limit in USD for this spot asset.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  effective_daily_withdraw_limit_usd: Option<Decimal>,
+}
 
 /// Account equity, balance, margin, and active item counts returned by `GET /api/v1/account`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
@@ -23,6 +57,18 @@ pub struct AccountInfo {
   balance: Decimal,
   /// Current account fee tier index.
   fee_level: u32,
+  /// Current maker fee rate for this account.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  maker_fee: Option<Decimal>,
+  /// Current taker fee rate for this account.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  taker_fee: Option<Decimal>,
   /// Total account equity (`balance + unrealized PnL + spot collateral`).
   account_equity: Decimal,
   /// Available margin to open new positions or orders.
@@ -35,6 +81,60 @@ pub struct AccountInfo {
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   pending_balance: Option<Decimal>,
+  /// USD value of USDC withdrawals and outbound subaccount transfers since 00:00 UTC.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  daily_withdraw_amount_usd: Option<Decimal>,
+  /// Effective USDC deposit cap in USD.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  effective_daily_deposit_limit_usd: Option<Decimal>,
+  /// Effective USDC daily withdrawal limit in USD.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  effective_daily_withdraw_limit_usd: Option<Decimal>,
+  /// Accrued loan interest not yet repaid.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  pending_interest: Option<Decimal>,
+  /// Total USD value of spot assets used as unified-margin collateral.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  spot_collateral: Option<Decimal>,
+  /// Cross-margin equity after unified-margin collateral rules (`None` if not applicable).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  cross_account_equity: Option<Decimal>,
+  /// Raw marked-to-market USD value of positive spot balances before haircuts.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  spot_market_value: Option<Decimal>,
+  /// Equity locked in open Print orders (returned when `full=true`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  print_order_equity: Option<Decimal>,
+  /// Aggregate total equity including Print orders (returned when `full=true`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  total_account_equity: Option<Decimal>,
   /// Total margin currently allocated across open positions.
   total_margin_used: Decimal,
   /// Cross-margin maintenance margin requirement (MMR).
@@ -55,12 +155,19 @@ pub struct AccountInfo {
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   updated_at: Option<TimestampMs>,
-  /// Optional flag indicating whether auto-lending is currently enabled.
+  /// Optional flag indicating whether last-trade-price is used for stop orders.
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   use_ltp_for_stop_orders: Option<bool>,
+  /// Spot asset balances held by the account.
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "ThinVec::is_empty")
+  )]
+  spot_balances: ThinVec<AccountSpotBalance>,
 }
 
 /// Per-symbol margin mode and leverage entry inside [`AccountSettings`].
@@ -133,6 +240,13 @@ pub struct AccountSettings {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct Position {
+  /// Optional position UUID assigned when the position opens from flat.
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  id: Option<Utf8Bytes>,
   /// Market symbol.
   symbol: Symbol,
   /// Position direction (`"bid"` for long, `"ask"` for short).
@@ -141,7 +255,8 @@ pub struct Position {
   amount: Decimal,
   /// Volume-weighted average entry price.
   entry_price: Decimal,
-  /// Allocated isolated margin (`"0"` for cross-margin positions).
+  /// Allocated isolated margin (`"0"` or omitted for cross-margin positions).
+  #[cfg_attr(feature = "serde", serde(default))]
   margin: Decimal,
   /// Cumulative funding paid since position open.
   funding: Decimal,
@@ -150,10 +265,22 @@ pub struct Position {
   /// Estimated liquidation price, or `None` when not applicable.
   #[cfg_attr(feature = "serde", serde(default))]
   liquidation_price: Option<Decimal>,
+  /// Realized PnL since the position opened (includes trading fees and funding).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  realized_pnl: Option<Decimal>,
   /// Position open timestamp in Unix milliseconds.
   created_at: TimestampMs,
   /// Last modification timestamp in Unix milliseconds.
   updated_at: TimestampMs,
+  /// Optional monotonic Last ID for this `(account, symbol)` position (wire key `"li"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(rename = "li", default, skip_serializing_if = "Option::is_none")
+  )]
+  last_id: Option<LastId>,
 }
 
 /// Approved Builder Program authorization returned by `GET /api/v1/account/builder_codes/approvals`.
@@ -412,6 +539,12 @@ pub struct UpdateAccountSettingsRequest {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct AccountFundingHistoryItem {
+  /// History identifier for this funding payment.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  history_id: Option<HistoryId>,
   /// Market symbol.
   symbol: Symbol,
   /// Position side at settlement (`"bid"` or `"ask"`).
@@ -426,8 +559,7 @@ pub struct AccountFundingHistoryItem {
   created_at: TimestampMs,
 }
 
-/// Equity / portfolio history point returned by `GET /api/v1/account/equity_history` and
-/// `/api/v1/portfolio`.
+/// Equity / portfolio history point returned by `GET /api/v1/portfolio`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
 #[view(view = copy, get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -437,11 +569,23 @@ pub struct EquityHistoryPoint {
   account_equity: Decimal,
   /// Cumulative PnL at `timestamp`.
   pnl: Decimal,
+  /// Optional equity locked in Print orders at `timestamp`.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  print_order_equity: Option<Decimal>,
+  /// Optional spot equity component at `timestamp`.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  spot_equity: Option<Decimal>,
   /// Sample timestamp in Unix milliseconds.
   timestamp: TimestampMs,
 }
 
-/// Balance ledger entry returned by `GET /api/v1/account/balance_history`.
+/// Balance ledger entry returned by `GET /api/v1/account/balance/history`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -463,34 +607,49 @@ pub struct BalanceHistoryItem {
   created_at: TimestampMs,
 }
 
-/// Per-account money-market borrow/lend state returned by `GET /api/v1/account/loan_info`.
+/// Per-asset spot collateral entry returned inside [`AccountLoanInfo::spot_balances`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct AccountLoanSpotBalance {
+  /// Spot asset symbol.
+  symbol: Symbol,
+  /// Spot balance quantity.
+  amount: Decimal,
+  /// Effective loan-to-value ratio used for collateral calculation.
+  ltv_ratio: Decimal,
+  /// Raw marked-to-market USD value of this positive spot balance.
+  market_value: Decimal,
+  /// Effective collateral contribution after LTV and cap rules.
+  collateral_value: Decimal,
+}
+
+/// Per-account money-market borrow/lend state returned by `GET /api/v1/account/loan`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct AccountLoanInfo {
-  /// Optional borrowed asset symbol.
+  /// Current borrowed amount in USD.
+  borrowed: Decimal,
+  /// Accrued loan interest not yet repaid.
+  pending_interest: Decimal,
+  /// Ratio of borrowed amount to total spot collateral capacity.
+  collateral_utilization: Decimal,
+  /// Cumulative interest earned as a lender.
+  total_interest_earned: Decimal,
+  /// Cumulative interest paid as a borrower.
+  total_interest_paid: Decimal,
+  /// Spot balances with effective LTV and collateral values.
+  #[view(get(const = false))]
   #[cfg_attr(
     feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
+    serde(default, skip_serializing_if = "ThinVec::is_empty")
   )]
-  asset: Option<Symbol>,
-  /// Current borrowed principal + accrued interest.
-  borrowed_amount: Decimal,
-  /// Current supplied auto-lend balance.
-  supplied_amount: Decimal,
-  /// Cumulative borrow interest accrued.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  accrued_borrow_interest: Option<Decimal>,
-  /// Cumulative lend interest earned.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  accrued_lend_interest: Option<Decimal>,
+  spot_balances: ThinVec<AccountLoanSpotBalance>,
+  /// Timestamp of last update in Unix milliseconds.
+  updated_at: TimestampMs,
 }
 
 /// Per-asset spot collateral balance snapshot (used in spot balance queries and WS `account_info`).

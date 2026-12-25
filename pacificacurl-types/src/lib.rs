@@ -84,11 +84,11 @@ pub use error::{
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 pub use ids::{
-  BuilderCode, ClientOrderId, Cursor, SolanaPubkey, SolanaSignature, Symbol, WsRequestId,
+  BuilderCode, ClientOrderId, Cursor, SolanaPubkey, SolanaSignature, StrategyId, Symbol,
+  WsRequestId,
 };
 pub use ids::{
-  DEFAULT_EXPIRY_WINDOW_MS, DeciCredits, HistoryId, LastId, OrderId, StrategyId, TimestampMs,
-  TwapId,
+  DEFAULT_EXPIRY_WINDOW_MS, DeciCredits, HistoryId, LastId, OrderId, TimestampMs, TwapId,
 };
 pub use packvec::{ThinVec, Utf8Bytes};
 #[cfg(any(feature = "std", feature = "alloc"))]

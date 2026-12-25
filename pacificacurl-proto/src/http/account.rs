@@ -2,7 +2,7 @@
 //! subaccount, Lake vault, and 2FA REST operations.
 
 use pacificacurl_types::{
-  ApiResponse, Cursor, DeciCredits, Empty, SolanaPubkey, ThinVec, Utf8Bytes,
+  ApiResponse, Cursor, DeciCredits, Empty, SolanaPubkey, ThinVec, TimestampMs, Utf8Bytes,
   rest::{
     account::{
       AccountFundingHistoryItem, AccountInfo, AccountLoanInfo, AccountSettings, ApiKeyInfo,
@@ -16,7 +16,7 @@ use pacificacurl_types::{
     trading::SignedEnvelope,
     vault::{
       ClaimLakeManagerRequest, ClaimLakeReferralCodeRequest, CreateLakeRequest,
-      LakeBlacklistRequest, LakeDepositRequest, LakeInfo, LakeMaxLeverageRequest,
+      LakeBlacklistRequest, LakeDepositRequest, LakeInfo, LakeListResponse, LakeMaxLeverageRequest,
       LakeWhitelistRequest, LakeWithdrawRequest, UpdateLakeDepositCapRequest,
     },
   },
@@ -36,12 +36,19 @@ use crate::{
   },
 };
 
-/// Fetches account balance, equity, margin, and active counts (`GET /account?account=...`).
+/// Fetches account balance, equity, margin, and active counts (`GET /account?account=...[&full=true]`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(new(const, attrs(inline)), get(const, attrs(inline)))]
+#[view(
+  new(const, attrs(inline)),
+  with(attrs(inline)),
+  get(const, attrs(inline))
+)]
 pub struct GetAccountInfo {
   /// Target account Solana public key.
   account: SolanaPubkey,
+  /// When `true`, includes `print_order_equity` and `total_account_equity`.
+  #[view(option, default(value = None))]
+  full: Option<bool>,
 }
 
 impl HttpOperation for GetAccountInfo {
@@ -50,6 +57,9 @@ impl HttpOperation for GetAccountInfo {
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     let mut query = QueryBuilder::new();
     query.push_str("account", self.account.as_str());
+    if let Some(full) = self.full {
+      query.push_str("full", if full { "true" } else { "false" });
+    }
     Ok(encode_bodyless_get(
       utf8_from_string(query.finish("/account")),
       DeciCredits::ONE_CREDIT,
@@ -172,32 +182,67 @@ impl HttpOperation for GetAccountFundingHistory {
   }
 }
 
-/// Fetches account equity / PnL history (`GET /account/equity_history`).
+/// Fetches account equity / PnL history (`GET /portfolio`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(
-  new(const, attrs(inline)),
-  with(attrs(inline)),
-  get(const, attrs(inline))
-)]
+#[view(new(attrs(inline)), with(attrs(inline)), get(const, attrs(inline)))]
 pub struct GetEquityHistory {
   /// Target account Solana public key.
   account: SolanaPubkey,
-  /// Optional time range label (for example, `"1d"`, `"7d"`, `"30d"`, `"all"`).
-  #[view(option, default(value = None), get(const = false))]
-  time_range: Option<Utf8Bytes>,
+  /// Required time range label (`"1d"`, `"7d"`, `"14d"`, `"30d"`, `"all"`).
+  #[view(new(into), get(const = false))]
+  time_range: Utf8Bytes,
+  /// Optional lower timestamp bound in Unix milliseconds.
+  #[view(option, default(value = None))]
+  start_time: Option<TimestampMs>,
+  /// Optional upper timestamp bound in Unix milliseconds.
+  #[view(option, default(value = None))]
+  end_time: Option<TimestampMs>,
+  /// Optional pagination cursor.
+  #[view(option, default(value = None))]
+  cursor: Option<Cursor>,
+  /// Optional page size limit.
+  #[view(option, default(value = None))]
+  limit: Option<u32>,
 }
 
 impl HttpOperation for GetEquityHistory {
   type Response = ThinVec<EquityHistoryPoint>;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
+    if self.time_range.is_empty() {
+      return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+        "portfolio time_range must not be empty",
+      )));
+    }
+    if let (Some(start), Some(end)) = (self.start_time, self.end_time)
+      && start > end
+    {
+      return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+        "portfolio start_time must be <= end_time",
+      )));
+    }
+    if self.limit == Some(0) {
+      return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+        "portfolio limit must be greater than zero",
+      )));
+    }
     let mut query = QueryBuilder::new();
     query.push_str("account", self.account.as_str());
-    if let Some(ref tr) = self.time_range {
-      query.push_str("time_range", tr.as_str());
+    query.push_str("time_range", self.time_range.as_str());
+    if let Some(start) = self.start_time {
+      query.push_i64("start_time", start.as_millis());
+    }
+    if let Some(end) = self.end_time {
+      query.push_i64("end_time", end.as_millis());
+    }
+    if let Some(ref cur) = self.cursor {
+      query.push_str("cursor", cur.as_str());
+    }
+    if let Some(limit) = self.limit {
+      query.push_u64("limit", u64::from(limit));
     }
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/account/equity_history")),
+      utf8_from_string(query.finish("/portfolio")),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -212,7 +257,7 @@ impl HttpOperation for GetEquityHistory {
   }
 }
 
-/// Fetches account balance ledger history (`GET /account/balance_history`).
+/// Fetches account balance ledger history (`GET /account/balance/history`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(
   new(const, attrs(inline)),
@@ -228,6 +273,9 @@ pub struct GetBalanceHistory {
   /// Optional page size limit.
   #[view(option, default(value = None))]
   limit: Option<u32>,
+  /// When `true`, includes trade events in addition to transfers and payouts.
+  #[view(option, default(value = None))]
+  include_trades: Option<bool>,
 }
 
 impl HttpOperation for GetBalanceHistory {
@@ -242,8 +290,14 @@ impl HttpOperation for GetBalanceHistory {
     if let Some(limit) = self.limit {
       query.push_u64("limit", u64::from(limit));
     }
+    if let Some(include_trades) = self.include_trades {
+      query.push_str(
+        "include_trades",
+        if include_trades { "true" } else { "false" },
+      );
+    }
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/account/balance_history")),
+      utf8_from_string(query.finish("/account/balance/history")),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -258,7 +312,7 @@ impl HttpOperation for GetBalanceHistory {
   }
 }
 
-/// Fetches account money-market borrow/supply loan state (`GET /account/loan_info`).
+/// Fetches account money-market borrow/supply loan state (`GET /account/loan`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetAccountLoanInfo {
@@ -273,7 +327,7 @@ impl HttpOperation for GetAccountLoanInfo {
     let mut query = QueryBuilder::new();
     query.push_str("account", self.account.as_str());
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/account/loan_info")),
+      utf8_from_string(query.finish("/account/loan")),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -354,7 +408,7 @@ impl HttpOperation for GetSubaccountList {
 pub struct GetLakeList;
 
 impl HttpOperation for GetLakeList {
-  type Response = ThinVec<LakeInfo>;
+  type Response = LakeListResponse;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     Ok(encode_bodyless_get(

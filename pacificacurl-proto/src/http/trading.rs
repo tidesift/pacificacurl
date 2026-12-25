@@ -1,16 +1,18 @@
 //! Transport-blind Pacifica order, batch, strategy, TWAP, Print, and order-history REST
 //! operations (`/api/v1/orders/*`, `/api/v1/order_strategies/*`, `/api/v1/print/*`).
 
+use std::format;
+
 use pacificacurl_types::{
-  ApiResponse, Cursor, DeciCredits, OrderId, SolanaPubkey, StrategyId, Symbol, ThinVec,
-  TimestampMs, Utf8Bytes,
+  ApiResponse, Cursor, DeciCredits, InvalidUuidError, OrderId, SolanaPubkey, StrategyId,
+  StrategyType, Symbol, ThinVec, TimestampMs, Utf8Bytes,
   rest::trading::{
     AccountTrade, BatchOrderRequest, CancelAllOrders, CancelAllResponse, CancelOrder,
     CancelOrderStrategy, CancelStopOrder, CancelTwapOrder, CreateLimitOrder, CreateMarketOrder,
     CreateOrderStrategy, CreatePrintOrder, CreateStopOrder, CreateTwapOrder, EditOrder,
-    EditOrderStrategy, OpenOrder, OrderCreatedResponse, OrderHistoryItem, OrderStrategy,
-    OrderStrategyTimelineEvent, PositionTpSl, PrintOrder, SignedEnvelope, TwapOrder,
-    TwapRecordsPage,
+    EditOrderStrategy, OpenOrder, OpenTwapOrder, OrderCreatedResponse, OrderHistoryEvent,
+    OrderHistoryItem, OrderStrategiesPage, OrderStrategy, OrderStrategyTimelineEvent, PositionTpSl,
+    PrintOrder, SignedEnvelope, TwapOrder, TwapRecordsPage,
   },
 };
 use serde::Serialize;
@@ -680,7 +682,8 @@ impl HttpOperation for GetOrderHistory {
   }
 }
 
-/// Fetches order history records for a specific `order_id` (`GET /orders/history_by_id`).
+/// Fetches per-event order history records for a specific `order_id`
+/// (`GET /orders/history_by_id`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
 #[view(view = copy, new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetOrderHistoryById {
@@ -689,7 +692,7 @@ pub struct GetOrderHistoryById {
 }
 
 impl HttpOperation for GetOrderHistoryById {
-  type Response = ThinVec<OrderHistoryItem>;
+  type Response = ThinVec<OrderHistoryEvent>;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     let mut query = QueryBuilder::new();
@@ -774,22 +777,49 @@ impl HttpOperation for GetAccountTrades {
   }
 }
 
-/// Fetches active server-side order strategies (`GET /order_strategies/open`).
+/// Fetches active server-side order strategies (`GET /order_strategies`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(new(const, attrs(inline)), get(const, attrs(inline)))]
+#[view(
+  new(const, attrs(inline)),
+  with(attrs(inline)),
+  get(const, attrs(inline))
+)]
 pub struct GetOpenOrderStrategies {
   /// Target account Solana public key.
   account: SolanaPubkey,
+  /// Optional strategy type filter (`type` query parameter).
+  #[view(option, default(value = None))]
+  strategy_type: Option<StrategyType>,
+  /// Optional page size limit (`1..=500`).
+  #[view(option, default(value = None))]
+  limit: Option<u32>,
+  /// Optional offset for pagination.
+  #[view(option, default(value = None))]
+  offset: Option<u32>,
 }
 
 impl HttpOperation for GetOpenOrderStrategies {
-  type Response = ThinVec<OrderStrategy>;
+  type Response = OrderStrategiesPage;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
+    if self.limit == Some(0) {
+      return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+        "order strategies limit must be greater than zero",
+      )));
+    }
     let mut query = QueryBuilder::new();
     query.push_str("account", self.account.as_str());
+    if let Some(ref st) = self.strategy_type {
+      query.push_str("type", st.as_str());
+    }
+    if let Some(limit) = self.limit {
+      query.push_u64("limit", u64::from(limit));
+    }
+    if let Some(offset) = self.offset {
+      query.push_u64("offset", u64::from(offset));
+    }
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/order_strategies/open")),
+      utf8_from_string(query.finish("/order_strategies")),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -804,22 +834,28 @@ impl HttpOperation for GetOpenOrderStrategies {
   }
 }
 
-/// Fetches a single order strategy by ID (`GET /order_strategies/by_id`).
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
-#[view(view = copy, new(const, attrs(inline)), get(const, attrs(inline)))]
+/// Fetches a single order strategy by UUID (`GET /order_strategies/{strategy_id}?account=...`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetOrderStrategyById {
-  /// Server-assigned strategy ID.
+  /// Server-assigned strategy UUID.
   strategy_id: StrategyId,
+  /// Account address that owns the strategy.
+  account: SolanaPubkey,
 }
 
 impl HttpOperation for GetOrderStrategyById {
   type Response = OrderStrategy;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
+    if !self.strategy_id.is_valid_uuid() {
+      return Err(EncodeError::InvalidUuid(InvalidUuidError::new()));
+    }
+    let path = format!("/order_strategies/{}", self.strategy_id.as_str());
     let mut query = QueryBuilder::new();
-    query.push_u64("strategy_id", self.strategy_id.get());
+    query.push_str("account", self.account.as_str());
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/order_strategies/by_id")),
+      utf8_from_string(query.finish(&path)),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -834,22 +870,29 @@ impl HttpOperation for GetOrderStrategyById {
   }
 }
 
-/// Fetches execution timeline events for an order strategy (`GET /order_strategies/timeline`).
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
-#[view(view = copy, new(const, attrs(inline)), get(const, attrs(inline)))]
+/// Fetches execution timeline events for an order strategy
+/// (`GET /order_strategies/{strategy_id}/timeline?account=...`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetOrderStrategyTimeline {
-  /// Server-assigned strategy ID.
+  /// Server-assigned strategy UUID.
   strategy_id: StrategyId,
+  /// Account address that owns the strategy.
+  account: SolanaPubkey,
 }
 
 impl HttpOperation for GetOrderStrategyTimeline {
   type Response = ThinVec<OrderStrategyTimelineEvent>;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
+    if !self.strategy_id.is_valid_uuid() {
+      return Err(EncodeError::InvalidUuid(InvalidUuidError::new()));
+    }
+    let path = format!("/order_strategies/{}/timeline", self.strategy_id.as_str());
     let mut query = QueryBuilder::new();
-    query.push_u64("strategy_id", self.strategy_id.get());
+    query.push_str("account", self.account.as_str());
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/order_strategies/timeline")),
+      utf8_from_string(query.finish(&path)),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -864,7 +907,7 @@ impl HttpOperation for GetOrderStrategyTimeline {
   }
 }
 
-/// Fetches active TWAP orders (`GET /orders/twap/open`).
+/// Fetches active TWAP orders (`GET /orders/twap`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetOpenTwapOrders {
@@ -873,13 +916,13 @@ pub struct GetOpenTwapOrders {
 }
 
 impl HttpOperation for GetOpenTwapOrders {
-  type Response = ThinVec<TwapOrder>;
+  type Response = ThinVec<OpenTwapOrder>;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     let mut query = QueryBuilder::new();
     query.push_str("account", self.account.as_str());
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/orders/twap/open")),
+      utf8_from_string(query.finish("/orders/twap")),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -894,7 +937,7 @@ impl HttpOperation for GetOpenTwapOrders {
   }
 }
 
-/// Fetches paginated unified TWAP record history (`GET /orders/twap/records/history`).
+/// Fetches paginated unified TWAP record history (`GET /twaps/history`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(
   new(const, attrs(inline)),
@@ -925,7 +968,7 @@ impl HttpOperation for GetTwapRecordsHistory {
       query.push_u64("limit", u64::from(limit));
     }
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/orders/twap/records/history")),
+      utf8_from_string(query.finish("/twaps/history")),
       DeciCredits::ONE_CREDIT,
     ))
   }

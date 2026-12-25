@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "data": [
+    {
+      "history_id": 325844695,
+      "order_id": 14742304729,
+      "client_order_id": "fa80dc4a-8b66-44f9-a508-c6d4901624c2",
+      "parent_id": null,
+      "symbol": "SOL",
+      "amount": "100",
+      "price": "75.05",
+      "entry_price": "104.332855",
+      "fee": "3.002",
+      "spot_fee": null,
+      "pnl": "-3.002",
+      "event_type": "fulfill_taker",
+      "side": "open_long",
+      "created_at": 1795101107929,
+      "cause": "normal"
+    },
+    {
+      "history_id": 325844664,
+      "order_id": 14742302247,
+      "client_order_id": "93acb758-fe13-4069-a8cc-9bad88ae87fd",
+      "parent_id": null,
+      "symbol": "SOL",
+      "amount": "67.11",
+      "price": "75.07",
+      "entry_price": "104.483349",
+      "fee": "2.015179",
+      "spot_fee": null,
+      "pnl": "-2.015179",
+      "event_type": "fulfill_taker",
+      "side": "open_long",
+      "created_at": 1795101104906,
+      "cause": "normal"
+    }
+  ],
+  "next_cursor": "1111Vo3GM",
+  "has_more": true
+}

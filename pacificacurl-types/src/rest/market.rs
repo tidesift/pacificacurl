@@ -1,6 +1,6 @@
 //! Public market data, spot collateral, bridge, and money-market REST models (`/api/v1/*`).
 
-use packvec::{ThinVec, Utf8Bytes};
+use packvec::ThinVec;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use vitrina::View;
@@ -284,134 +284,105 @@ pub struct FundingHistoryItem {
   created_at: TimestampMs,
 }
 
-/// Rolling 30-day volume fee tier returned by `GET /api/v1/info/fee_levels`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(get(const, attrs(inline)))]
+/// Rolling 30-day volume fee tier returned by `GET /api/v1/info/fees`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
+#[view(view = copy, get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct FeeLevel {
-  /// Numeric fee tier level (Tier 1..VIP3).
-  tier: u32,
-  /// Optional display label for the fee tier.
-  #[view(get(const = false))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  name: Option<Utf8Bytes>,
-  /// Minimum 30-day rolling USD volume threshold for this tier.
-  min_volume_30d: Decimal,
+  /// Numeric fee tier level (`0`, `1`, ...).
+  level: u32,
   /// Maker fee rate fraction.
-  maker_fee: Decimal,
+  maker_fee_rate: Decimal,
   /// Taker fee rate fraction.
-  taker_fee: Decimal,
+  taker_fee_rate: Decimal,
 }
 
 /// Unified-margin money-market loan pool snapshot returned by `GET /api/v1/loan_pool`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(get(const, attrs(inline)))]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
+#[view(view = copy, get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct LoanPoolState {
-  /// Optional pool asset symbol (defaults to USDC when omitted).
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  asset: Option<Symbol>,
-  /// Total liquidity supplied to the money-market pool.
-  total_supplied: Decimal,
   /// Total liquidity currently borrowed from the pool.
   total_borrowed: Decimal,
-  /// Pool utilization ratio (`total_borrowed / total_supplied`).
-  utilization_rate: Decimal,
-  /// Current annualized borrow interest rate.
-  borrow_rate: Decimal,
-  /// Current annualized auto-lending supply rate.
-  lend_rate: Decimal,
-  /// Optional pool state update timestamp in Unix milliseconds.
+  /// Total liquidity currently available to borrow.
+  total_borrowable: Decimal,
+  /// Pool utilization ratio (`total_borrowed / total_borrowable`).
+  utilization: Decimal,
+  /// Current annualized borrow APR.
+  borrow_rate_apr: Decimal,
+  /// Current compounded annualized borrow APY.
+  borrow_rate_apy: Decimal,
+  /// Current annualized lending APR.
+  lend_rate_apr: Decimal,
+  /// Current compounded annualized lending APY.
+  lend_rate_apy: Decimal,
+  /// Maximum utilization cap for the pool.
+  utilization_max: Decimal,
+  /// Minimum balance threshold for automatic lending inclusion.
+  auto_lender_entry_threshold: Decimal,
+  /// Timestamp of last interest accrual in Unix milliseconds (`None` if never accrued).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
-  updated_at: Option<TimestampMs>,
+  last_interest_accrual_at: Option<TimestampMs>,
+  /// Timestamp of last interest payout in Unix milliseconds (`None` if never paid out).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  last_interest_payout_at: Option<TimestampMs>,
+  /// Timestamp of last pool update in Unix milliseconds.
+  updated_at: TimestampMs,
 }
 
-/// Spot collateral asset specification returned by `GET /api/v1/spot/assets`.
+/// Spot collateral asset specification returned by `GET /api/v1/spot_assets`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct SpotAsset {
-  /// Spot asset symbol (for example, `SOL`, `BTC`).
+  /// Spot asset symbol (for example, `SOL`).
   symbol: Symbol,
-  /// Optional SPL token mint public key on Solana.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  mint: Option<SolanaPubkey>,
-  /// On-chain SPL token decimal precision.
-  decimals: u8,
-  /// Whether this spot asset counts toward unified margin collateral.
-  collateral_eligible: bool,
-  /// Collateral valuation haircut applied under unified margin.
-  haircut: Decimal,
-  /// Optional loan-to-value ratio.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  ltv: Option<Decimal>,
-  /// Optional per-account or exchange-wide collateral cap.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  max_collateral_limit: Option<Decimal>,
+  /// Minimum price increment.
+  tick_size: Decimal,
+  /// Minimum quantity increment.
+  lot_size: Decimal,
+  /// Whether this asset is currently active for trading.
+  active: bool,
+  /// Whether this spot asset is enabled as unified-margin collateral.
+  collateral_enabled: bool,
+  /// Loan-to-value ratio when used as collateral.
+  ltv_ratio: Decimal,
+  /// Asset listing timestamp in Unix milliseconds.
+  created_at: TimestampMs,
+  /// Last update timestamp in Unix milliseconds.
+  updated_at: TimestampMs,
 }
 
-/// On-chain bridge deposit/withdrawal parameters returned by `GET /api/v1/spot/bridge/info` and
-/// `GET /api/v1/spot/bridge/parameters`.
+/// On-chain bridge deposit/withdrawal parameters returned by
+/// `GET /api/v1/spot_assets/bridge/info` and `GET /api/v1/spot_assets/bridge/parameters/{symbol}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct BridgeInfo {
-  /// Asset symbol (for example, `USDC`, `SOL`).
+  /// Asset symbol (for example, `SOL`, `USDC`).
   symbol: Symbol,
-  /// Optional Solana bridge / deposit Anchor program address.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  program_id: Option<SolanaPubkey>,
-  /// Optional Solana vault token account address.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  vault: Option<SolanaPubkey>,
-  /// Optional SPL token mint address.
+  /// Minimum on-chain deposit amount.
+  minimum_deposit: Decimal,
+  /// Fee charged on withdrawals denominated in the asset.
+  withdrawal_fee: Decimal,
+  /// Solana bridge program public key.
+  bridge_program: SolanaPubkey,
+  /// SPL token mint address (`None` for native SOL).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   mint: Option<SolanaPubkey>,
-  /// Minimum on-chain deposit amount.
-  min_deposit: Decimal,
-  /// Flat withdrawal fee denominated in the asset.
-  withdraw_fee: Decimal,
-  /// Optional minimum withdrawal amount.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  min_withdraw: Option<Decimal>,
-  /// Optional daily withdrawal limit for this asset.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  daily_withdraw_limit: Option<Decimal>,
+  /// On-chain token decimal precision.
+  decimals: u8,
 }

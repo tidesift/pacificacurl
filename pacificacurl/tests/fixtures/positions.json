@@ -1,0 +1,38 @@
+{
+  "success": true,
+  "data": [
+    {
+      "id": "d5b56102-d5c9-4a27-8100-d9e3f3a93c0e",
+      "symbol": "ETH",
+      "side": "bid",
+      "amount": "495.7764",
+      "entry_price": "2477.807874",
+      "margin": "0",
+      "funding": "-16910.705175",
+      "isolated": false,
+      "liquidation_price": "-1632.53535",
+      "realized_pnl": "-17313.231348",
+      "created_at": 1791172938283,
+      "updated_at": 1798200005745,
+      "li": 19424953931
+    },
+    {
+      "id": "bdfebde8-2dc1-4c81-95f5-804441819a46",
+      "symbol": "SOL",
+      "side": "bid",
+      "amount": "19557.79",
+      "entry_price": "104.332855",
+      "margin": "0",
+      "funding": "-26034.074153",
+      "isolated": false,
+      "liquidation_price": "-19.91122",
+      "realized_pnl": "-26238.533732",
+      "created_at": 1791340159783,
+      "updated_at": 1798200012784,
+      "li": 19424959043
+    }
+  ],
+  "error": null,
+  "code": null,
+  "last_order_id": 19424959043
+}

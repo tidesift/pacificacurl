@@ -154,11 +154,6 @@ int_id_newtype!(
 );
 
 int_id_newtype!(
-  /// Server-side order strategy identifier (`strategy_id` / `parent_id`, `u64`).
-  StrategyId(u64)
-);
-
-int_id_newtype!(
   /// Server-side TWAP order identifier (`twap_order_id`, `u64`).
   TwapId(u64)
 );
@@ -637,6 +632,37 @@ string_id_newtype!(
   /// Opaque cursor string returned in paginated REST responses (`next_cursor`).
   Cursor
 );
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+string_id_newtype!(
+  /// Server-side order strategy identifier (`strategy_id` / `parent_id`, hyphenated UUID).
+  StrategyId
+);
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+impl StrategyId {
+  /// Validates and constructs a [`StrategyId`] formatted as a hyphenated 36-character UUID.
+  #[inline]
+  pub fn try_new_uuid(value: &str) -> Result<Self, InvalidUuidError> {
+    if is_valid_uuid_str(value) {
+      Ok(Self(Utf8Bytes::copy_from_str(value)))
+    } else {
+      Err(InvalidUuidError::new())
+    }
+  }
+
+  /// Returns `true` if `s` is a valid hyphenated 36-character UUID string.
+  #[inline]
+  pub const fn is_valid_uuid_str(s: &str) -> bool {
+    is_valid_uuid_str(s)
+  }
+
+  /// Returns `true` if the stored identifier is a valid hyphenated 36-character UUID.
+  #[inline]
+  pub fn is_valid_uuid(&self) -> bool {
+    is_valid_uuid_str(self.as_str())
+  }
+}
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 string_id_newtype!(

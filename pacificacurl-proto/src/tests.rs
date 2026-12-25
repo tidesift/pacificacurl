@@ -704,7 +704,7 @@ mod serde_tests {
     );
     assert_eq!(
       GetFeeLevels::new().encode(&codec).unwrap().path_and_query(),
-      "/info/fee_levels"
+      "/info/fees"
     );
     assert_eq!(
       GetLoanPool::new().encode(&codec).unwrap().path_and_query(),
@@ -715,21 +715,21 @@ mod serde_tests {
         .encode(&codec)
         .unwrap()
         .path_and_query(),
-      "/spot/assets"
+      "/spot_assets"
     );
     assert_eq!(
       GetSpotBridgeInfo::new()
         .encode(&codec)
         .unwrap()
         .path_and_query(),
-      "/spot/bridge/info"
+      "/spot_assets/bridge/info"
     );
     assert_eq!(
       GetSpotBridgeParameters::new(Symbol::from_static("USDC"))
         .encode(&codec)
         .unwrap()
         .path_and_query(),
-      "/spot/bridge/parameters?symbol=USDC"
+      "/spot_assets/bridge/parameters/USDC"
     );
 
     let book_op = GetOrderBook::new(Symbol::from_static("BTC")).with_agg_level(10);
@@ -1024,6 +1024,7 @@ mod serde_tests {
     assert!(batch_text.contains(r#""type":"cancel_order""#));
 
     // Order strategies, TWAP, and Print operations.
+    let strat_id = StrategyId::try_new_uuid("0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b").unwrap();
     let strat_params = OrderStrategyParams::new().with_symbol(Symbol::from_static("BTC"));
     let create_strat_env = sign_envelope(
       &signer,
@@ -1045,7 +1046,7 @@ mod serde_tests {
     let edit_strat_env = sign_envelope(
       &signer,
       OperationType::EditOrderStrategy,
-      EditOrderStrategy::new(StrategyId::new(7), strat_params),
+      EditOrderStrategy::new(strat_id.clone(), strat_params),
       ts,
       5_000,
       &codec,
@@ -1062,7 +1063,7 @@ mod serde_tests {
     let cancel_strat_env = sign_envelope(
       &signer,
       OperationType::CancelOrderStrategy,
-      CancelOrderStrategy::new(StrategyId::new(7)),
+      CancelOrderStrategy::new(strat_id.clone()),
       ts,
       5_000,
       &codec,
@@ -1157,12 +1158,15 @@ mod serde_tests {
         .encode(&codec)
         .unwrap(),
       GetOpenOrderStrategies::new(account.clone())
+        .with_strategy_type(StrategyType::Twap)
+        .with_limit(5)
+        .with_offset(0)
         .encode(&codec)
         .unwrap(),
-      GetOrderStrategyById::new(StrategyId::new(7))
+      GetOrderStrategyById::new(strat_id.clone(), account.clone())
         .encode(&codec)
         .unwrap(),
-      GetOrderStrategyTimeline::new(StrategyId::new(7))
+      GetOrderStrategyTimeline::new(strat_id, account.clone())
         .encode(&codec)
         .unwrap(),
       GetOpenTwapOrders::new(account.clone())
@@ -1171,7 +1175,10 @@ mod serde_tests {
       GetTwapRecordsHistory::new(account.clone())
         .encode(&codec)
         .unwrap(),
-      GetAccountInfo::new(account.clone()).encode(&codec).unwrap(),
+      GetAccountInfo::new(account.clone())
+        .with_full(true)
+        .encode(&codec)
+        .unwrap(),
       GetAccountSettings::new(account.clone())
         .encode(&codec)
         .unwrap(),
@@ -1179,11 +1186,11 @@ mod serde_tests {
       GetAccountFundingHistory::new(account.clone())
         .encode(&codec)
         .unwrap(),
-      GetEquityHistory::new(account.clone())
-        .with_time_range(Utf8Bytes::from_static("7d"))
+      GetEquityHistory::new(account.clone(), "7d")
         .encode(&codec)
         .unwrap(),
       GetBalanceHistory::new(account.clone())
+        .with_include_trades(true)
         .encode(&codec)
         .unwrap(),
       GetAccountLoanInfo::new(account.clone())
@@ -1961,11 +1968,11 @@ mod serde_tests {
     let pool = GetLoanPool::new()
       .decode(
         200,
-        br#"{"success":true,"data":{"total_supplied":"1","total_borrowed":"0","utilization_rate":"0","borrow_rate":"0","lend_rate":"0"}}"#,
+        br#"{"success":true,"data":{"total_borrowed":"0","total_borrowable":"1","utilization":"0","borrow_rate_apr":"0","borrow_rate_apy":"0","lend_rate_apr":"0","lend_rate_apy":"0","utilization_max":"0.9","auto_lender_entry_threshold":"100","updated_at":1}}"#,
         &codec,
       )
       .unwrap();
-    assert_eq!(pool.total_supplied(), Decimal::ONE);
+    assert_eq!(pool.total_borrowable(), Decimal::ONE);
     assert!(
       GetSpotAssets::new()
         .decode(200, list_ok, &codec)
@@ -1984,10 +1991,16 @@ mod serde_tests {
         .unwrap_err()
         .is_invalid_parameter()
     );
+    assert!(
+      GetSpotBridgeParameters::new(Symbol::from_static("SOL/USDC"))
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
     let bridge = GetSpotBridgeParameters::new(Symbol::from_static("USDC"))
       .decode(
         200,
-        br#"{"success":true,"data":{"symbol":"USDC","min_deposit":"10","withdraw_fee":"1"}}"#,
+        br#"{"success":true,"data":{"symbol":"USDC","minimum_deposit":"10","withdrawal_fee":"1","bridge_program":"PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH","mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":6}}"#,
         &codec,
       )
       .unwrap();
@@ -2029,19 +2042,45 @@ mod serde_tests {
         .is_empty()
     );
 
-    let eq_no_range = GetEquityHistory::new(account.clone());
-    assert_eq!(
-      eq_no_range.encode(&codec).unwrap().path_and_query(),
-      "/account/equity_history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh"
+    assert!(
+      GetEquityHistory::new(account.clone(), "")
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
     );
-    assert!(eq_no_range.decode(200, list_ok, &codec).unwrap().is_empty());
+    assert!(
+      GetEquityHistory::new(account.clone(), "7d")
+        .with_start_time(TimestampMs::new(20))
+        .with_end_time(TimestampMs::new(10))
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    assert!(
+      GetEquityHistory::new(account.clone(), "7d")
+        .with_limit(0)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    let eq_7d = GetEquityHistory::new(account.clone(), "7d")
+      .with_start_time(TimestampMs::new(10))
+      .with_end_time(TimestampMs::new(20))
+      .with_cursor(Cursor::from_static("c0"))
+      .with_limit(5);
+    assert_eq!(
+      eq_7d.encode(&codec).unwrap().path_and_query(),
+      "/portfolio?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&time_range=7d&start_time=10&end_time=20&cursor=c0&limit=5"
+    );
+    assert!(eq_7d.decode(200, list_ok, &codec).unwrap().is_empty());
 
     let bal_hist = GetBalanceHistory::new(account.clone())
       .with_cursor(Cursor::from_static("c2"))
-      .with_limit(20);
+      .with_limit(20)
+      .with_include_trades(true);
     assert_eq!(
       bal_hist.encode(&codec).unwrap().path_and_query(),
-      "/account/balance_history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c2&limit=20"
+      "/account/balance/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c2&limit=20&include_trades=true"
     );
     assert!(
       bal_hist
@@ -2055,11 +2094,11 @@ mod serde_tests {
     let loan = GetAccountLoanInfo::new(account.clone())
       .decode(
         200,
-        br#"{"success":true,"data":{"borrowed_amount":"0","supplied_amount":"0"}}"#,
+        br#"{"success":true,"data":{"borrowed":"0","pending_interest":"0","collateral_utilization":"0","total_interest_earned":"0","total_interest_paid":"0","spot_balances":[],"updated_at":1}}"#,
         &codec,
       )
       .unwrap();
-    assert_eq!(loan.borrowed_amount(), Decimal::ZERO);
+    assert_eq!(loan.borrowed(), Decimal::ZERO);
     assert!(
       GetBuilderApprovals::new(account.clone())
         .decode(200, list_ok, &codec)
@@ -2074,8 +2113,9 @@ mod serde_tests {
     );
     assert!(
       GetLakeList::new()
-        .decode(200, list_ok, &codec)
+        .decode(200, br#"{"success":true,"data":{"lakes":[]}}"#, &codec)
         .unwrap()
+        .lakes()
         .is_empty()
     );
 
@@ -2310,11 +2350,11 @@ mod serde_tests {
     let created_lake = PostCreateLake::new(good_lake_env)
       .decode(
         200,
-        br#"{"success":true,"data":{"lake":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","name":"Alpha","equity":"0","created_at":1}}"#,
+        br#"{"success":true,"data":{"address":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","creator":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","nickname":"Alpha","lp_shares":"0","manager_shares":"0","lp_balance":"0","manager_balance":"0","last_checked_equity":"0","high_watermark":"0","created_at":1}}"#,
         &codec,
       )
       .unwrap();
-    assert_eq!(created_lake.name(), "Alpha");
+    assert_eq!(created_lake.nickname(), Some("Alpha"));
 
     let bad_sub = CreateSubaccountRequest::new(
       account.clone(),
@@ -2615,7 +2655,8 @@ mod serde_tests {
         .is_invalid_parameter()
     );
 
-    let strat_json = br#"{"success":true,"data":{"strategy_id":7,"strategy_type":"chase","status":"active","params":{},"created_at":1,"updated_at":1}}"#;
+    let strat_id = StrategyId::try_new_uuid("0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b").unwrap();
+    let strat_json = br#"{"success":true,"data":{"strategy_id":"0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b","revision":1,"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","strategy_type":"auto_chase","definition":{"strategy_type":"auto_chase","params":{}},"lifecycle":"open","phase":"running","state":{},"applied_trade_history_id":0,"applied_order_history_id":0,"created_at_ms":1,"updated_at_ms":1,"owned_orders":[]}}"#;
     let create_strat_env = sign_envelope(
       &signer,
       OperationType::CreateOrderStrategy,
@@ -2630,12 +2671,12 @@ mod serde_tests {
         .decode(200, strat_json, &codec)
         .unwrap()
         .strategy_id(),
-      StrategyId::new(7)
+      &strat_id
     );
     let edit_strat_env = sign_envelope(
       &signer,
       OperationType::EditOrderStrategy,
-      EditOrderStrategy::new(StrategyId::new(7), OrderStrategyParams::new()),
+      EditOrderStrategy::new(strat_id.clone(), OrderStrategyParams::new()),
       ts,
       5_000,
       &codec,
@@ -2646,12 +2687,12 @@ mod serde_tests {
         .decode(200, strat_json, &codec)
         .unwrap()
         .strategy_id(),
-      StrategyId::new(7)
+      &strat_id
     );
     let cancel_strat_env = sign_envelope(
       &signer,
       OperationType::CancelOrderStrategy,
-      CancelOrderStrategy::new(StrategyId::new(7)),
+      CancelOrderStrategy::new(strat_id.clone()),
       ts,
       5_000,
       &codec,
@@ -2827,19 +2868,43 @@ mod serde_tests {
     );
     assert!(
       GetOpenOrderStrategies::new(account.clone())
-        .decode(200, list_ok, &codec)
+        .with_limit(0)
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_parameter()
+    );
+    assert!(
+      GetOpenOrderStrategies::new(account.clone())
+        .decode(
+          200,
+          br#"{"success":true,"data":{"strategies":[],"total":0,"limit":100,"offset":0,"has_more":false}}"#,
+          &codec,
+        )
         .unwrap()
+        .strategies()
         .is_empty()
     );
+    assert!(
+      GetOrderStrategyById::new(StrategyId::from_static("not-a-uuid"), account.clone())
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_uuid()
+    );
     assert_eq!(
-      GetOrderStrategyById::new(StrategyId::new(7))
+      GetOrderStrategyById::new(strat_id.clone(), account.clone())
         .decode(200, strat_json, &codec)
         .unwrap()
         .strategy_id(),
-      StrategyId::new(7)
+      &strat_id
     );
     assert!(
-      GetOrderStrategyTimeline::new(StrategyId::new(7))
+      GetOrderStrategyTimeline::new(StrategyId::from_static("not-a-uuid"), account.clone())
+        .encode(&codec)
+        .unwrap_err()
+        .is_invalid_uuid()
+    );
+    assert!(
+      GetOrderStrategyTimeline::new(strat_id, account.clone())
         .decode(200, list_ok, &codec)
         .unwrap()
         .is_empty()
@@ -2855,11 +2920,15 @@ mod serde_tests {
       .with_limit(15);
     assert_eq!(
       twap_hist.encode(&codec).unwrap().path_and_query(),
-      "/orders/twap/records/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c4&limit=15"
+      "/twaps/history?account=CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh&cursor=c4&limit=15"
     );
     assert!(
       twap_hist
-        .decode(200, br#"{"success":true,"data":{"records":[]}}"#, &codec)
+        .decode(
+          200,
+          br#"{"success":true,"data":{"records":[],"next_cursor":null,"has_more":false}}"#,
+          &codec,
+        )
         .unwrap()
         .data()
         .unwrap()

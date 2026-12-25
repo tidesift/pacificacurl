@@ -1,0 +1,40 @@
+{
+  "success": true,
+  "data": {
+    "auto_lend_disabled": null,
+    "privacy_mode": "anonymous",
+    "margin_settings": [
+      {
+        "symbol": "SOL",
+        "isolated": false,
+        "leverage": 15,
+        "created_at": 1785163297505,
+        "updated_at": 1785163297505
+      },
+      {
+        "symbol": "HYPE",
+        "isolated": false,
+        "leverage": 15,
+        "created_at": 1787976439400,
+        "updated_at": 1787976439400
+      },
+      {
+        "symbol": "ETH",
+        "isolated": false,
+        "leverage": 15,
+        "created_at": 1784986745076,
+        "updated_at": 1784986745376
+      },
+      {
+        "symbol": "BTC",
+        "isolated": false,
+        "leverage": 15,
+        "created_at": 1787061429004,
+        "updated_at": 1787061429004
+      }
+    ],
+    "spot_settings": []
+  },
+  "error": null,
+  "code": null
+}

@@ -11,43 +11,141 @@ use crate::{
   ids::{SolanaPubkey, Symbol, TimestampMs},
 };
 
-/// Lake vault summary returned by `GET /api/v1/lake/list`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
-#[view(get(const, attrs(inline)))]
+/// Optional Lake vault configuration parameters returned inside [`LakeInfo::config`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, View)]
+#[view(view = copy, get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
-pub struct LakeInfo {
-  /// Lake vault Solana address.
-  lake: SolanaPubkey,
-  /// Display name of the vault.
-  #[view(get(const = false))]
-  name: Utf8Bytes,
-  /// Optional vault description.
-  #[view(get(const = false))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  description: Option<Utf8Bytes>,
-  /// Optional manager account public key (`None` before manager claim).
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  manager: Option<SolanaPubkey>,
-  /// Total value locked / vault equity.
-  equity: Decimal,
-  /// Maximum allowed cumulative deposits.
+pub struct LakeConfig {
+  /// Optional LP deposit cap in USDC.
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   deposit_cap: Option<Decimal>,
-  /// Whether deposits require depositor whitelisting.
-  #[cfg_attr(feature = "serde", serde(default))]
-  whitelisted_only: bool,
+  /// Optional manager performance fee fraction.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  manager_profit_share: Option<Decimal>,
+  /// Optional manager loss share fraction.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  manager_loss_share: Option<Decimal>,
+  /// Optional minimum deposit lock duration in milliseconds (may be negative on Testnet).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  deposit_min_duration_ms: Option<i64>,
+  /// Optional required manager balance ratio.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  manager_min_balance_portion: Option<Decimal>,
+  /// Optional manager liquidation / halt balance ratio trigger.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  manager_liquidation_balance_portion: Option<Decimal>,
+  /// Optional withdrawal cycle period in seconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  withdraw_window_s: Option<u64>,
+  /// Optional open withdrawal duration per cycle in seconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  withdraw_duration_s: Option<u64>,
+  /// Optional withdrawal notification lead period in hours.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  withdrawal_notify_period_hours: Option<u64>,
+}
+
+/// Lake vault summary returned inside [`LakeListResponse::lakes`] by `GET /api/v1/lake/list`.
+///
+/// Address fields (`address`, `creator`, `manager`, `referrer`) are stored as [`Utf8Bytes`]
+/// because Pacifica supports both Solana Base58 and `0x`-prefixed EVM wallet addresses.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct LakeInfo {
+  /// Lake vault account address.
+  #[view(get(const = false))]
+  address: Utf8Bytes,
+  /// Vault creator wallet address (Solana Base58 or EVM `0x`).
+  #[view(get(const = false))]
+  creator: Utf8Bytes,
+  /// Optional current manager address (`None` before manager claim).
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  manager: Option<Utf8Bytes>,
+  /// Optional vault display nickname.
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  nickname: Option<Utf8Bytes>,
+  /// Total LP shares outstanding.
+  lp_shares: Decimal,
+  /// Total manager shares outstanding.
+  manager_shares: Decimal,
+  /// Balance attributed to LP shares.
+  lp_balance: Decimal,
+  /// Balance attributed to manager shares.
+  manager_balance: Decimal,
+  /// Most recent equity snapshot used for vault accounting.
+  last_checked_equity: Decimal,
+  /// High-water mark for performance fee accounting.
+  high_watermark: Decimal,
   /// Vault creation timestamp in Unix milliseconds.
   created_at: TimestampMs,
+  /// Optional referrer address if a referral code was claimed.
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  referrer: Option<Utf8Bytes>,
+  /// Optional share balance for the queried account when `account` is passed to `/lake/list`.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  user_share: Option<Decimal>,
+  /// Optional vault configuration parameters.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  config: Option<LakeConfig>,
+}
+
+/// Response `data` wrapper returned by `GET /api/v1/lake/list` (`{ "lakes": [...] }`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct LakeListResponse {
+  /// Available Lake vaults ordered by creation time descending.
+  #[view(get(const = false))]
+  lakes: ThinVec<LakeInfo>,
 }
 
 /// Request payload for `POST /api/v1/lake/create` (`type: "create_lake"`).

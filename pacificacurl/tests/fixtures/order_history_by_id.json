@@ -1,0 +1,49 @@
+{
+  "success": true,
+  "data": [
+    {
+      "history_id": 24771049564,
+      "order_id": 14742304729,
+      "client_order_id": "fa80dc4a-8b66-44f9-a508-c6d4901624c2",
+      "parent_id": null,
+      "symbol": "SOL",
+      "side": "bid",
+      "price": "75.05",
+      "initial_amount": "100",
+      "filled_amount": "100",
+      "cancelled_amount": "0",
+      "event_type": "fulfill_market",
+      "order_type": "market",
+      "order_status": "filled",
+      "stop_price": null,
+      "stop_parent_order_id": null,
+      "reduce_only": false,
+      "trigger_price_type": null,
+      "instrument_type": "perpetual",
+      "created_at": 1795101107929
+    },
+    {
+      "history_id": 24771049562,
+      "order_id": 14742304729,
+      "client_order_id": "fa80dc4a-8b66-44f9-a508-c6d4901624c2",
+      "parent_id": null,
+      "symbol": "SOL",
+      "side": "bid",
+      "price": "77.3",
+      "initial_amount": "100",
+      "filled_amount": "0",
+      "cancelled_amount": "0",
+      "event_type": "make",
+      "order_type": "market",
+      "order_status": "open",
+      "stop_price": null,
+      "stop_parent_order_id": null,
+      "reduce_only": false,
+      "trigger_price_type": null,
+      "instrument_type": "perpetual",
+      "created_at": 1795101107929
+    }
+  ],
+  "error": null,
+  "code": null
+}

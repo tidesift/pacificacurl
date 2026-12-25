@@ -193,6 +193,18 @@ pub enum TradeCause {
   #[view(str = "settlement")]
   #[cfg_attr(feature = "serde", serde(rename = "settlement"))]
   Settlement,
+  /// Account insolvency liquidation fill (`"insolvency_liquidation"`).
+  #[view(str = "insolvency_liquidation")]
+  #[cfg_attr(feature = "serde", serde(rename = "insolvency_liquidation"))]
+  InsolvencyLiquidation,
+  /// Prediction game settlement fill (`"game_settlement"`).
+  #[view(str = "game_settlement")]
+  #[cfg_attr(feature = "serde", serde(rename = "game_settlement"))]
+  GameSettlement,
+  /// RFQ execution fill (`"fulfill_rfq"`).
+  #[view(str = "fulfill_rfq")]
+  #[cfg_attr(feature = "serde", serde(rename = "fulfill_rfq"))]
+  FulfillRfq,
 }
 
 impl TradeCause {
@@ -203,6 +215,9 @@ impl TradeCause {
       "market_liquidation" => Ok(Self::MarketLiquidation),
       "backstop_liquidation" => Ok(Self::BackstopLiquidation),
       "settlement" => Ok(Self::Settlement),
+      "insolvency_liquidation" => Ok(Self::InsolvencyLiquidation),
+      "game_settlement" => Ok(Self::GameSettlement),
+      "fulfill_rfq" => Ok(Self::FulfillRfq),
       _ => Err(ParseEnumError::new("TradeCause")),
     }
   }
@@ -767,6 +782,14 @@ pub enum ErrorId {
   BuilderCodeNotSupportedForSpot,
   /// Open order cap per market reached (`"open_order_limit_reached"`).
   OpenOrderLimitReached,
+  /// Request parameters failed schema validation (`"malformed_request"`).
+  MalformedRequest,
+  /// EIP-712 signature is malformed (`"eip712_signature_malformed"`).
+  Eip712SignatureMalformed,
+  /// Query or field contains an invalid character such as NUL (`"input_invalid_character"`).
+  InputInvalidCharacter,
+  /// Full equity components are temporarily unavailable (`"full_components_unavailable"`).
+  FullComponentsUnavailable,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -794,6 +817,10 @@ impl ErrorId {
       Self::InvalidBuilderCode => "invalid_builder_code",
       Self::BuilderCodeNotSupportedForSpot => "builder_code_not_supported_for_spot",
       Self::OpenOrderLimitReached => "open_order_limit_reached",
+      Self::MalformedRequest => "malformed_request",
+      Self::Eip712SignatureMalformed => "eip712_signature_malformed",
+      Self::InputInvalidCharacter => "input_invalid_character",
+      Self::FullComponentsUnavailable => "full_components_unavailable",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -817,6 +844,10 @@ impl ErrorId {
       "invalid_builder_code" => Some(Self::InvalidBuilderCode),
       "builder_code_not_supported_for_spot" => Some(Self::BuilderCodeNotSupportedForSpot),
       "open_order_limit_reached" => Some(Self::OpenOrderLimitReached),
+      "malformed_request" => Some(Self::MalformedRequest),
+      "eip712_signature_malformed" => Some(Self::Eip712SignatureMalformed),
+      "input_invalid_character" => Some(Self::InputInvalidCharacter),
+      "full_components_unavailable" => Some(Self::FullComponentsUnavailable),
       _ => None,
     }
   }
@@ -899,6 +930,10 @@ pub enum OrderType {
   TakeProfitLimit,
   /// Take-profit market order (`"take_profit_market"`).
   TakeProfitMarket,
+  /// Stop-loss limit order (`"stop_loss_limit"`).
+  StopLossLimit,
+  /// Stop-loss market order (`"stop_loss_market"`).
+  StopLossMarket,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -915,6 +950,8 @@ impl OrderType {
       Self::StopMarket => "stop_market",
       Self::TakeProfitLimit => "take_profit_limit",
       Self::TakeProfitMarket => "take_profit_market",
+      Self::StopLossLimit => "stop_loss_limit",
+      Self::StopLossMarket => "stop_loss_market",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -927,6 +964,8 @@ impl OrderType {
       "stop_market" => Some(Self::StopMarket),
       "take_profit_limit" => Some(Self::TakeProfitLimit),
       "take_profit_market" => Some(Self::TakeProfitMarket),
+      "stop_loss_limit" => Some(Self::StopLossLimit),
+      "stop_loss_market" => Some(Self::StopLossMarket),
       _ => None,
     }
   }
@@ -956,6 +995,26 @@ pub enum OrderEvent {
   StopCreate,
   /// Conditional stop order triggered (`"stop_trigger"`).
   StopTrigger,
+  /// Conditional stop order created (`"stop_created"`).
+  StopCreated,
+  /// TWAP order created (`"twap_created"`).
+  TwapCreated,
+  /// Parent order of an attached stop order filled (`"stop_parent_order_filled"`).
+  StopParentOrderFilled,
+  /// Conditional stop order triggered (`"stop_triggered"`).
+  StopTriggered,
+  /// Stop order upgraded (`"stop_upgrade"`).
+  StopUpgrade,
+  /// TWAP clip triggered (`"twap_triggered"`).
+  TwapTriggered,
+  /// Order force-cancelled by the engine (`"force_cancel"`).
+  ForceCancel,
+  /// Order expired (`"expired"`).
+  Expired,
+  /// Post-only order rejected (`"post_only_rejected"`).
+  PostOnlyRejected,
+  /// Order prevented by self-trade prevention (`"self_trade_prevented"`).
+  SelfTradePrevented,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -973,6 +1032,16 @@ impl OrderEvent {
       Self::Adjust => "adjust",
       Self::StopCreate => "stop_create",
       Self::StopTrigger => "stop_trigger",
+      Self::StopCreated => "stop_created",
+      Self::TwapCreated => "twap_created",
+      Self::StopParentOrderFilled => "stop_parent_order_filled",
+      Self::StopTriggered => "stop_triggered",
+      Self::StopUpgrade => "stop_upgrade",
+      Self::TwapTriggered => "twap_triggered",
+      Self::ForceCancel => "force_cancel",
+      Self::Expired => "expired",
+      Self::PostOnlyRejected => "post_only_rejected",
+      Self::SelfTradePrevented => "self_trade_prevented",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -986,6 +1055,16 @@ impl OrderEvent {
       "adjust" => Some(Self::Adjust),
       "stop_create" => Some(Self::StopCreate),
       "stop_trigger" => Some(Self::StopTrigger),
+      "stop_created" => Some(Self::StopCreated),
+      "twap_created" => Some(Self::TwapCreated),
+      "stop_parent_order_filled" => Some(Self::StopParentOrderFilled),
+      "stop_triggered" => Some(Self::StopTriggered),
+      "stop_upgrade" => Some(Self::StopUpgrade),
+      "twap_triggered" => Some(Self::TwapTriggered),
+      "force_cancel" => Some(Self::ForceCancel),
+      "expired" => Some(Self::Expired),
+      "post_only_rejected" => Some(Self::PostOnlyRejected),
+      "self_trade_prevented" => Some(Self::SelfTradePrevented),
       _ => None,
     }
   }
@@ -1054,6 +1133,8 @@ open_str_enum_impls!(TriggerPriceType, "a trigger price type string");
 pub enum StrategyType {
   /// Orderbook top-of-book chase strategy (`"chase"`).
   Chase,
+  /// Orderbook automatic chase strategy (`"auto_chase"`).
+  AutoChase,
   /// Generic conditional strategy (`"conditional"`).
   Conditional,
   /// Conditional market execution strategy (`"conditional_market"`).
@@ -1083,6 +1164,7 @@ impl StrategyType {
   pub fn as_str(&self) -> &str {
     match self {
       Self::Chase => "chase",
+      Self::AutoChase => "auto_chase",
       Self::Conditional => "conditional",
       Self::ConditionalMarket => "conditional_market",
       Self::ConditionalLimit => "conditional_limit",
@@ -1099,6 +1181,7 @@ impl StrategyType {
   fn from_known_str(s: &str) -> Option<Self> {
     match s {
       "chase" => Some(Self::Chase),
+      "auto_chase" => Some(Self::AutoChase),
       "conditional" => Some(Self::Conditional),
       "conditional_market" => Some(Self::ConditionalMarket),
       "conditional_limit" => Some(Self::ConditionalLimit),
@@ -1137,6 +1220,16 @@ pub enum StrategyStatus {
   Expired,
   /// Strategy terminated due to an execution error (`"failed"`).
   Failed,
+  /// Strategy is open (`"open"`).
+  Open,
+  /// Strategy is armed and waiting for its trigger (`"armed"`).
+  Armed,
+  /// Strategy is paused (`"paused"`).
+  Paused,
+  /// Strategy is actively executing clips or child orders (`"running"`).
+  Running,
+  /// Strategy trigger evaluation failed (`"trigger_failed"`).
+  TriggerFailed,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -1154,6 +1247,11 @@ impl StrategyStatus {
       Self::Cancelled => "cancelled",
       Self::Expired => "expired",
       Self::Failed => "failed",
+      Self::Open => "open",
+      Self::Armed => "armed",
+      Self::Paused => "paused",
+      Self::Running => "running",
+      Self::TriggerFailed => "trigger_failed",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -1167,6 +1265,11 @@ impl StrategyStatus {
       "cancelled" => Some(Self::Cancelled),
       "expired" => Some(Self::Expired),
       "failed" => Some(Self::Failed),
+      "open" => Some(Self::Open),
+      "armed" => Some(Self::Armed),
+      "paused" => Some(Self::Paused),
+      "running" => Some(Self::Running),
+      "trigger_failed" => Some(Self::TriggerFailed),
       _ => None,
     }
   }
@@ -1239,6 +1342,8 @@ pub enum PrivacyMode {
   Private,
   /// Anonymized visibility (`"anonymous"`).
   Anonymous,
+  /// Hidden from leaderboard (`"hidden"`).
+  Hidden,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -1252,6 +1357,7 @@ impl PrivacyMode {
       Self::None => "none",
       Self::Private => "private",
       Self::Anonymous => "anonymous",
+      Self::Hidden => "hidden",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -1261,6 +1367,7 @@ impl PrivacyMode {
       "none" => Some(Self::None),
       "private" => Some(Self::Private),
       "anonymous" => Some(Self::Anonymous),
+      "hidden" => Some(Self::Hidden),
       _ => None,
     }
   }
@@ -1269,7 +1376,7 @@ impl PrivacyMode {
 #[cfg(any(feature = "std", feature = "alloc"))]
 open_str_enum_impls!(PrivacyMode, "a privacy mode string");
 
-/// Account balance history event category (`/api/v1/account/balance_history`).
+/// Account balance history event category (`/api/v1/account/balance/history`).
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
@@ -1300,6 +1407,22 @@ pub enum BalanceEventType {
   LakeDeposit,
   /// Lake vault withdrawal (`"lake_withdraw"`).
   LakeWithdraw,
+  /// Release of previously pending deposit (`"deposit_release"`).
+  DepositRelease,
+  /// Liquidation by market orders (`"market_liquidation"`).
+  MarketLiquidation,
+  /// Liquidation by backstop liquidator (`"backstop_liquidation"`).
+  BackstopLiquidation,
+  /// Liquidation by auto-deleveraging (`"adl_liquidation"`).
+  AdlLiquidation,
+  /// Transfer between main account and subaccount (`"subaccount_transfer"`).
+  SubaccountTransfer,
+  /// Affiliate or program payout (`"payout"`).
+  Payout,
+  /// Money-market auto-lending interest payout (`"loan_interest_payout"`).
+  LoanInterestPayout,
+  /// Money-market loan interest payment (`"loan_interest_payment"`).
+  LoanInterestPayment,
   /// Unrecognized wire value (rejected under `strict-serde`).
   Other(Utf8Bytes),
 }
@@ -1322,6 +1445,14 @@ impl BalanceEventType {
       Self::Print => "print",
       Self::LakeDeposit => "lake_deposit",
       Self::LakeWithdraw => "lake_withdraw",
+      Self::DepositRelease => "deposit_release",
+      Self::MarketLiquidation => "market_liquidation",
+      Self::BackstopLiquidation => "backstop_liquidation",
+      Self::AdlLiquidation => "adl_liquidation",
+      Self::SubaccountTransfer => "subaccount_transfer",
+      Self::Payout => "payout",
+      Self::LoanInterestPayout => "loan_interest_payout",
+      Self::LoanInterestPayment => "loan_interest_payment",
       Self::Other(s) => s.as_str(),
     }
   }
@@ -1340,6 +1471,14 @@ impl BalanceEventType {
       "print" => Some(Self::Print),
       "lake_deposit" => Some(Self::LakeDeposit),
       "lake_withdraw" => Some(Self::LakeWithdraw),
+      "deposit_release" => Some(Self::DepositRelease),
+      "market_liquidation" => Some(Self::MarketLiquidation),
+      "backstop_liquidation" => Some(Self::BackstopLiquidation),
+      "adl_liquidation" => Some(Self::AdlLiquidation),
+      "subaccount_transfer" => Some(Self::SubaccountTransfer),
+      "payout" => Some(Self::Payout),
+      "loan_interest_payout" => Some(Self::LoanInterestPayout),
+      "loan_interest_payment" => Some(Self::LoanInterestPayment),
       _ => None,
     }
   }

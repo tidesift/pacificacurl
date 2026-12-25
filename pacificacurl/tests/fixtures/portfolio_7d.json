@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "data": [
+    {
+      "account_equity": "1363430.333765",
+      "pnl": "-1169878.639404",
+      "print_order_equity": "0",
+      "spot_equity": "0",
+      "timestamp": 1797595980000
+    },
+    {
+      "account_equity": "1411227.231709",
+      "pnl": "-1122081.74146",
+      "print_order_equity": "0",
+      "spot_equity": "0",
+      "timestamp": 1797602040000
+    },
+    {
+      "account_equity": "1434346.569701",
+      "pnl": "-1098962.403468",
+      "print_order_equity": "0",
+      "spot_equity": "0",
+      "timestamp": 1797608100000
+    }
+  ],
+  "error": null,
+  "code": null
+}

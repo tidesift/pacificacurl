@@ -5,8 +5,8 @@ use crate::{
   BusinessErrorCode, CandleInterval, DEFAULT_EXPIRY_WINDOW_MS, DeciCredits, Decimal, ExecutionMode,
   HistoryId, InstrumentType, InvalidBuilderFeeError, InvalidSolanaPubkeyError,
   InvalidSolanaSignatureError, InvalidUuidError, LastId, OperationType, OrderId, OrderSide,
-  ParseEnumError, StrategyId, ThinVec, TimeInForce, TimestampMs, TradeCause, TradeEventType,
-  TradeSide, TriggerDirection, TwapId, Utf8Bytes, WsErrorCode, WsMethod,
+  ParseEnumError, ThinVec, TimeInForce, TimestampMs, TradeCause, TradeEventType, TradeSide,
+  TriggerDirection, TwapId, Utf8Bytes, WsErrorCode, WsMethod,
   ids::{
     decode_base58_32, decode_base58_64, is_valid_solana_pubkey, is_valid_solana_signature,
     is_valid_uuid_str,
@@ -69,7 +69,6 @@ fn ids_deci_credits_and_base58_validation() {
   assert_eq!(OrderId::from_str("42").unwrap(), OrderId::new(42));
   assert_eq!(LastId::new(18_450_249_002).to_string(), "18450249002");
   assert_eq!(HistoryId::new(19_329_801).get(), 19_329_801);
-  assert_eq!(StrategyId::new(77).get(), 77);
   assert_eq!(TwapId::new(13_753_364).get(), 13_753_364);
 
   let ts = TimestampMs::new(1_748_970_123_456);
@@ -199,6 +198,18 @@ fn closed_enums_and_all_58_operation_types_round_trip() {
   assert_eq!(
     TradeCause::from_str("settlement").unwrap(),
     TradeCause::Settlement
+  );
+  assert_eq!(
+    TradeCause::from_str("insolvency_liquidation").unwrap(),
+    TradeCause::InsolvencyLiquidation
+  );
+  assert_eq!(
+    TradeCause::from_str("game_settlement").unwrap(),
+    TradeCause::GameSettlement
+  );
+  assert_eq!(
+    TradeCause::from_str("fulfill_rfq").unwrap(),
+    TradeCause::FulfillRfq
   );
   assert_eq!(TimeInForce::from_str("GTC").unwrap(), TimeInForce::Gtc);
   assert_eq!(TimeInForce::from_str("IOC").unwrap(), TimeInForce::Ioc);
@@ -423,9 +434,6 @@ fn decimal_ids_error_codes_and_closed_enums_complete_core() {
   assert_eq!(u64::from(HistoryId::from(12_u64)), 12);
   assert_eq!(HistoryId::new(12).to_string(), "12");
   assert_eq!(HistoryId::from_str("12").unwrap(), HistoryId::new(12));
-  assert_eq!(u64::from(StrategyId::from(13_u64)), 13);
-  assert_eq!(StrategyId::new(13).to_string(), "13");
-  assert_eq!(StrategyId::from_str("13").unwrap(), StrategyId::new(13));
   assert_eq!(u64::from(TwapId::from(14_u64)), 14);
   assert_eq!(TwapId::new(14).to_string(), "14");
   assert_eq!(TwapId::from_str("14").unwrap(), TwapId::new(14));
@@ -569,8 +577,8 @@ mod heap_tests {
   use crate::{
     ApiError, ApiResponse, BalanceEventType, BuilderCode, ClientOrderId, Cursor,
     DepositInstructionParams, EnvelopeError, ErrorId, LiquidationType, OrderEvent, OrderStatus,
-    OrderType, PrivacyMode, SolanaPubkey, SolanaSignature, StrategyStatus, StrategyType, Symbol,
-    TriggerPriceType, TwapStatus, WsRequestId,
+    OrderType, PrivacyMode, SolanaPubkey, SolanaSignature, StrategyId, StrategyStatus,
+    StrategyType, Symbol, TriggerPriceType, TwapStatus, WsRequestId,
     rest::trading::{BuilderOrderParams, CreateLimitOrder},
     ws::{WsAccountSubscription, WsCreateOrderParams, WsSubscribeSource, WsSymbolSubscription},
   };
@@ -601,6 +609,11 @@ mod heap_tests {
     let cloid = ClientOrderId::try_new_uuid("12345678-1234-1234-1234-123456789abc").unwrap();
     assert!(cloid.is_valid_uuid());
     assert!(ClientOrderId::try_new_uuid("bad-uuid").is_err());
+
+    let strat_id = StrategyId::try_new_uuid("0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b").unwrap();
+    assert!(strat_id.is_valid_uuid());
+    assert!(StrategyId::is_valid_uuid_str(strat_id.as_str()));
+    assert!(StrategyId::try_new_uuid("bad-uuid").is_err());
 
     let req_id = WsRequestId::try_new_uuid("660065de-8f32-46ad-ba1e-83c93d3e3966").unwrap();
     assert!(req_id.is_valid_uuid());
@@ -1124,6 +1137,10 @@ mod heap_tests {
       "invalid_builder_code" => ErrorId::InvalidBuilderCode,
       "builder_code_not_supported_for_spot" => ErrorId::BuilderCodeNotSupportedForSpot,
       "open_order_limit_reached" => ErrorId::OpenOrderLimitReached,
+      "malformed_request" => ErrorId::MalformedRequest,
+      "eip712_signature_malformed" => ErrorId::Eip712SignatureMalformed,
+      "input_invalid_character" => ErrorId::InputInvalidCharacter,
+      "full_components_unavailable" => ErrorId::FullComponentsUnavailable,
     ]);
     check_open_enum!(OrderStatus, [
       "open" => OrderStatus::Open,
@@ -1140,6 +1157,8 @@ mod heap_tests {
       "stop_market" => OrderType::StopMarket,
       "take_profit_limit" => OrderType::TakeProfitLimit,
       "take_profit_market" => OrderType::TakeProfitMarket,
+      "stop_loss_limit" => OrderType::StopLossLimit,
+      "stop_loss_market" => OrderType::StopLossMarket,
     ]);
     check_open_enum!(OrderEvent, [
       "make" => OrderEvent::Make,
@@ -1149,6 +1168,16 @@ mod heap_tests {
       "adjust" => OrderEvent::Adjust,
       "stop_create" => OrderEvent::StopCreate,
       "stop_trigger" => OrderEvent::StopTrigger,
+      "stop_created" => OrderEvent::StopCreated,
+      "twap_created" => OrderEvent::TwapCreated,
+      "stop_parent_order_filled" => OrderEvent::StopParentOrderFilled,
+      "stop_triggered" => OrderEvent::StopTriggered,
+      "stop_upgrade" => OrderEvent::StopUpgrade,
+      "twap_triggered" => OrderEvent::TwapTriggered,
+      "force_cancel" => OrderEvent::ForceCancel,
+      "expired" => OrderEvent::Expired,
+      "post_only_rejected" => OrderEvent::PostOnlyRejected,
+      "self_trade_prevented" => OrderEvent::SelfTradePrevented,
     ]);
     check_open_enum!(TriggerPriceType, [
       "mark" => TriggerPriceType::Mark,
@@ -1159,6 +1188,7 @@ mod heap_tests {
     ]);
     check_open_enum!(StrategyType, [
       "chase" => StrategyType::Chase,
+      "auto_chase" => StrategyType::AutoChase,
       "conditional" => StrategyType::Conditional,
       "conditional_market" => StrategyType::ConditionalMarket,
       "conditional_limit" => StrategyType::ConditionalLimit,
@@ -1177,6 +1207,11 @@ mod heap_tests {
       "cancelled" => StrategyStatus::Cancelled,
       "expired" => StrategyStatus::Expired,
       "failed" => StrategyStatus::Failed,
+      "open" => StrategyStatus::Open,
+      "armed" => StrategyStatus::Armed,
+      "paused" => StrategyStatus::Paused,
+      "running" => StrategyStatus::Running,
+      "trigger_failed" => StrategyStatus::TriggerFailed,
     ]);
     check_open_enum!(TwapStatus, [
       "active" => TwapStatus::Active,
@@ -1189,6 +1224,7 @@ mod heap_tests {
       "none" => PrivacyMode::None,
       "private" => PrivacyMode::Private,
       "anonymous" => PrivacyMode::Anonymous,
+      "hidden" => PrivacyMode::Hidden,
     ]);
     check_open_enum!(BalanceEventType, [
       "deposit" => BalanceEventType::Deposit,
@@ -1203,6 +1239,14 @@ mod heap_tests {
       "print" => BalanceEventType::Print,
       "lake_deposit" => BalanceEventType::LakeDeposit,
       "lake_withdraw" => BalanceEventType::LakeWithdraw,
+      "deposit_release" => BalanceEventType::DepositRelease,
+      "market_liquidation" => BalanceEventType::MarketLiquidation,
+      "backstop_liquidation" => BalanceEventType::BackstopLiquidation,
+      "adl_liquidation" => BalanceEventType::AdlLiquidation,
+      "subaccount_transfer" => BalanceEventType::SubaccountTransfer,
+      "payout" => BalanceEventType::Payout,
+      "loan_interest_payout" => BalanceEventType::LoanInterestPayout,
+      "loan_interest_payment" => BalanceEventType::LoanInterestPayment,
     ]);
     check_open_enum!(LiquidationType, [
       "market_liquidation" => LiquidationType::Market,
@@ -1222,7 +1266,7 @@ mod serde_wire_tests {
   use super::*;
   use crate::{
     ApiResponse, BuilderCode, ClientOrderId, ErrorId, FieldLocSegment, OrderStatus, OrderType,
-    SolanaPubkey, SolanaSignature, Symbol,
+    SolanaPubkey, SolanaSignature, StrategyId, Symbol,
     rest::{
       account::{
         AccountInfo, AccountSettings, BuilderApproval, CreateSubaccountRequest, Position,
@@ -1234,10 +1278,11 @@ mod serde_wire_tests {
       },
       trading::{
         AccountTrade, BatchAction, BatchOrderRequest, CancelOrder, CreateLimitOrder,
-        CreateOrderStrategy, CreatePrintOrder, OpenOrder, OrderHistoryItem, OrderStrategy,
-        OrderStrategyParams, SignedEnvelope, SigningDocument, TwapRecordsPage,
+        CreateOrderStrategy, CreatePrintOrder, OpenOrder, OpenTwapOrder, OrderHistoryEvent,
+        OrderHistoryItem, OrderStrategiesPage, OrderStrategy, OrderStrategyParams, SignedEnvelope,
+        SigningDocument, StrategyOpaqueObject, TwapRecordsPage,
       },
-      vault::{CreateLakeRequest, LakeBlacklistRequest, LakeInfo},
+      vault::{CreateLakeRequest, LakeBlacklistRequest, LakeInfo, LakeListResponse},
     },
     ws::{WsEnvelope, WsMessage, WsRequest, WsSubscribeSource},
   };
@@ -1436,21 +1481,22 @@ mod serde_wire_tests {
     assert_eq!(funding.next_cursor().unwrap().as_str(), "11114Lz77");
     assert_eq!(funding.has_more(), Some(true));
 
-    let fee_json = r#"{"tier":1,"name":"Tier 1","min_volume_30d":"0","maker_fee":"0.00015","taker_fee":"0.00040"}"#;
+    let fee_json = r#"{"level":1,"maker_fee_rate":"0.00012","taker_fee_rate":"0.00038"}"#;
     let fee: FeeLevel = serde_json::from_str(fee_json).unwrap();
-    assert_eq!(fee.name(), Some("Tier 1"));
+    assert_eq!(fee.level(), 1);
+    assert_eq!(fee.maker_fee_rate().to_string(), "0.00012");
 
-    let pool_json = r#"{"asset":"USDC","total_supplied":"10000000","total_borrowed":"4500000","utilization_rate":"0.45","borrow_rate":"0.08","lend_rate":"0.036","updated_at":1753806934249}"#;
+    let pool_json = r#"{"total_borrowed":"4500000","total_borrowable":"10000000","utilization":"0.45","borrow_rate_apr":"0.08","borrow_rate_apy":"0.083","lend_rate_apr":"0.036","lend_rate_apy":"0.037","utilization_max":"0.9","auto_lender_entry_threshold":"100","last_interest_accrual_at":1753806900000,"last_interest_payout_at":1753806900000,"updated_at":1753806934249}"#;
     let pool: LoanPoolState = serde_json::from_str(pool_json).unwrap();
-    assert_eq!(pool.utilization_rate().to_string(), "0.45");
+    assert_eq!(pool.utilization().to_string(), "0.45");
 
-    let spot_json = r#"{"symbol":"SOL","mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":9,"collateral_eligible":true,"haircut":"0.15","ltv":"0.85","max_collateral_limit":"500000"}"#;
+    let spot_json = r#"{"symbol":"SOL","tick_size":"0.01","lot_size":"0.00000001","active":true,"collateral_enabled":true,"ltv_ratio":"0.8","created_at":1775859063376,"updated_at":1777334592130}"#;
     let spot: SpotAsset = serde_json::from_str(spot_json).unwrap();
-    assert!(spot.collateral_eligible());
+    assert!(spot.collateral_enabled());
 
-    let bridge_json = r#"{"symbol":"USDC","program_id":"PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH","vault":"72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa","mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","min_deposit":"10","withdraw_fee":"1","min_withdraw":"10","daily_withdraw_limit":"1000000"}"#;
+    let bridge_json = r#"{"symbol":"USDC","minimum_deposit":"10","withdrawal_fee":"1","bridge_program":"PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH","mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":6}"#;
     let bridge: BridgeInfo = serde_json::from_str(bridge_json).unwrap();
-    assert_eq!(bridge.program_id().unwrap().as_str(), PROGRAM_ID);
+    assert_eq!(bridge.bridge_program().as_str(), PROGRAM_ID);
   }
 
   #[test]
@@ -1653,9 +1699,26 @@ mod serde_wire_tests {
       serde_json::from_str(&serde_json::to_string(&strat_req).unwrap()).unwrap();
     assert_eq!(strat_rt, strat_req);
 
-    let strat_json = r#"{"strategy_id":42,"strategy_type":"conditional","status":"active","params":{"trigger_symbol":"BTC","trigger_price_type":"mark","trigger_direction":"above","trigger_price":"68000"},"created_at":1716200000000,"updated_at":1716200001000}"#;
+    let strat_json = r#"{"strategy_id":"0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b","revision":1,"account":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","strategy_type":"conditional","definition":{"strategy_type":"conditional","params":{"trigger_symbol":"BTC","trigger_price_type":"mark","trigger_direction":"gte","trigger_price":"68000"}},"lifecycle":"open","phase":"armed","state":{},"applied_trade_history_id":0,"applied_order_history_id":0,"expires_at_ms":1716286400000,"scheduled_start_at_ms":null,"scheduled_end_at_ms":null,"created_at_ms":1716200000000,"updated_at_ms":1716200001000,"owned_orders":[]}"#;
     let strat: OrderStrategy = serde_json::from_str(strat_json).unwrap();
-    assert_eq!(strat.strategy_id(), StrategyId::new(42));
+    assert_eq!(
+      strat.strategy_id(),
+      &StrategyId::try_new_uuid("0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b").unwrap()
+    );
+    let strat_page_json = std::format!(
+      r#"{{"strategies":[{strat_json}],"total":1,"limit":100,"offset":0,"has_more":false}}"#
+    );
+    let strat_page: OrderStrategiesPage = serde_json::from_str(&strat_page_json).unwrap();
+    assert_eq!(strat_page.strategies().len(), 1);
+    assert!(serde_json::from_str::<StrategyOpaqueObject>("123").is_err());
+
+    let hist_ev_json = r#"{"history_id":24771049564,"order_id":14742304729,"client_order_id":"fa80dc4a-8b66-44f9-a508-c6d4901624c2","parent_id":null,"symbol":"SOL","side":"bid","price":"75.05","initial_amount":"100","filled_amount":"100","cancelled_amount":"0","event_type":"fulfill_market","order_type":"market","order_status":"filled","stop_price":null,"stop_parent_order_id":null,"reduce_only":false,"trigger_price_type":null,"instrument_type":"perpetual","created_at":1795101107929}"#;
+    let hist_ev: OrderHistoryEvent = serde_json::from_str(hist_ev_json).unwrap();
+    assert_eq!(hist_ev.history_id(), HistoryId::new(24_771_049_564));
+
+    let open_twap_json = r#"{"order_id":13753364,"client_order_id":"f47ac10b-58cc-4372-a567-0e02b2c3d479","symbol":"BTC","side":"bid","initial_amount":"0.121","filled_amount":"0.04","reduce_only":false,"slippage_percent":"0.500000000000","planned_sub_order_amount":"0.001","planned_sub_order_count":121,"past_sub_order_count":40,"total_filled_value":"3496.5","expiration":1716203630000,"created_at":1716200000000,"updated_at":1716201200000}"#;
+    let open_twap: OpenTwapOrder = serde_json::from_str(open_twap_json).unwrap();
+    assert_eq!(open_twap.order_id(), TwapId::new(13_753_364));
 
     let print_req = CreatePrintOrder::new(
       Symbol::from_static("BTC"),
@@ -1734,9 +1797,12 @@ mod serde_wire_tests {
       serde_json::from_str(&serde_json::to_string(&subacct).unwrap()).unwrap();
     assert_eq!(subacct_rt, subacct);
 
-    let lake_json = r#"{"lake":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","name":"Alpha Lake","description":"MM Vault","manager":"9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu","equity":"250000.00","deposit_cap":"1000000","whitelisted_only":true,"created_at":1749223025397}"#;
+    let lake_json = r#"{"address":"CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh","creator":"9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu","manager":"9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu","nickname":"Alpha Lake","lp_shares":"1000","manager_shares":"100","lp_balance":"200000","manager_balance":"50000","last_checked_equity":"250000.00","high_watermark":"250000.00","created_at":1749223025397,"referrer":null,"config":{"deposit_cap":"1000000","withdrawal_notify_period_hours":24}}"#;
     let lake: LakeInfo = serde_json::from_str(lake_json).unwrap();
-    assert_eq!(lake.name(), "Alpha Lake");
+    assert_eq!(lake.nickname(), Some("Alpha Lake"));
+    let lake_list: LakeListResponse =
+      serde_json::from_str(&std::format!(r#"{{"lakes":[{lake_json}]}}"#)).unwrap();
+    assert_eq!(lake_list.lakes().len(), 1);
     let create_lake = CreateLakeRequest::new("Alpha Lake");
     assert_eq!(create_lake.name(), "Alpha Lake");
     let bl = LakeBlacklistRequest::new(SolanaPubkey::try_new(MAIN_ACCOUNT).unwrap());
@@ -2419,7 +2485,7 @@ mod serde_wire_tests {
       ),
       (
         "account_order_strategy_updates",
-        r#"[{"strategy_id":7,"strategy_type":"chase","status":"active","symbol":"BTC","reason":"started","updated_at":1764133203991}]"#,
+        r#"[{"strategy_id":"0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b","strategy_type":"chase","status":"active","symbol":"BTC","reason":"started","updated_at":1764133203991}]"#,
       ),
       (
         "account_twap_orders",
@@ -2659,7 +2725,7 @@ mod serde_wire_tests {
     .unwrap();
     roundtrip!(bal_item, BalanceHistoryItem);
     let loan_info: AccountLoanInfo = serde_json::from_str(
-      r#"{"asset":"USDC","borrowed_amount":"10","supplied_amount":"20","accrued_borrow_interest":"0.1","accrued_lend_interest":"0.2"}"#,
+      r#"{"borrowed":"10","pending_interest":"0.1","collateral_utilization":"0.2","total_interest_earned":"1.5","total_interest_paid":"0.3","spot_balances":[{"symbol":"SOL","amount":"10","ltv_ratio":"0.8","market_value":"1000","collateral_value":"800"}],"updated_at":100}"#,
     )
     .unwrap();
     roundtrip!(loan_info, AccountLoanInfo);
@@ -2683,7 +2749,7 @@ mod serde_wire_tests {
     .unwrap();
     roundtrip!(notif, NotificationItem);
     let timeline: OrderStrategyTimelineEvent = serde_json::from_str(
-      r#"{"strategy_id":7,"event":"triggered","order_id":99,"detail":"ok","created_at":100}"#,
+      r#"{"kind":"order","order_id":99,"order_status":"filled","order_type":"market","price":"66012","amount":"0.01","created_at":"2026-10-20T09:14:02Z"}"#,
     )
     .unwrap();
     roundtrip!(timeline, OrderStrategyTimelineEvent);

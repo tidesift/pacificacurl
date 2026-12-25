@@ -1,0 +1,25 @@
+{
+  "success": true,
+  "data": [
+    {
+      "history_id": 67727052,
+      "symbol": "SOL",
+      "side": "bid",
+      "amount": "19557.79",
+      "payout": "-15.251824",
+      "rate": "0.0000125",
+      "created_at": 1798200012784
+    },
+    {
+      "history_id": 67725608,
+      "symbol": "ETH",
+      "side": "bid",
+      "amount": "495.7764",
+      "payout": "-6.777664",
+      "rate": "0.00000849",
+      "created_at": 1798200005745
+    }
+  ],
+  "next_cursor": "11116z5Zd",
+  "has_more": true
+}
