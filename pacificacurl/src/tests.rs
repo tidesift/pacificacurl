@@ -548,6 +548,7 @@ mod transport_tests {
       failed.response().body(),
       b"<!DOCTYPE html><html><body>challenge</body></html>"
     );
+    assert!(!format!("{failed:?}").contains("<!DOCTYPE html>"));
   }
 
   fn assert_200_html_failed(err: HttpClientError<MockErr>) {
@@ -592,9 +593,10 @@ mod transport_tests {
       b"<html><head><title>403 ERROR</title></head><body>CloudFront blocked</body></html>";
     assert_eq!(failed.response().body(), expected_html);
 
-    let dbg = format!("{failed:?}");
-    assert!(!dbg.contains("CloudFront blocked"));
-    assert!(!dbg.contains("secret-cookie-value"));
+    let raw_dbg = format!("{:?}", failed.response());
+    assert!(!raw_dbg.contains("CloudFront blocked"));
+    assert!(!raw_dbg.contains("secret-cookie-value"));
+    assert!(!format!("{failed:?}").contains("secret-cookie-value"));
 
     let (decode_err, raw) = failed.into_parts();
     assert!(decode_err.is_http_status());
