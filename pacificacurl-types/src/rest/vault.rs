@@ -35,12 +35,12 @@ pub struct LakeConfig {
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   manager_loss_share: Option<Decimal>,
-  /// Optional minimum deposit lock duration in milliseconds.
+  /// Optional minimum deposit lock duration in milliseconds (may be negative on Testnet).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
-  deposit_min_duration_ms: Option<u64>,
+  deposit_min_duration_ms: Option<i64>,
   /// Optional required manager balance ratio.
   #[cfg_attr(
     feature = "serde",

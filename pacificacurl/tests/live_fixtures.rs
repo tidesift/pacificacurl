@@ -81,6 +81,12 @@ fn live_lake_and_account_fixtures_decode() {
       .and_then(|c| c.withdrawal_notify_period_hours())
       .is_some()
   }));
+  assert!(
+    lakes
+      .lakes()
+      .iter()
+      .any(|l| { l.config().and_then(|c| c.deposit_min_duration_ms()) == Some(-1_000) })
+  );
 
   let acct = GetAccountInfo::new(account.clone())
     .with_full(true)

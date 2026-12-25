@@ -36,7 +36,8 @@
         "high_watermark": "200",
         "created_at": 1798047017895,
         "config": {
-          "deposit_cap": "5000"
+          "deposit_cap": "5000",
+          "deposit_min_duration_ms": -1000
         }
       },
       {
