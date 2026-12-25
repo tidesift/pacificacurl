@@ -303,15 +303,10 @@ fn http_clients_sync_async_accessors_codecs_rate_limits_and_errors() {
     HeaderName::from_static("ratelimit-policy"),
     HeaderValue::from_static(r#""credits";q=3000;w=60"#),
   );
-  let parsed_rl = parse_rate_limit_headers(&RawHttpResponse::new(
-    StatusCode::OK,
-    Version::HTTP_11,
-    rl_headers,
-    Vec::new(),
-  ));
+  let parsed_rl = parse_rate_limit_headers(&rl_headers);
   assert_eq!(parsed_rl.remaining(), Some(DeciCredits::new(2_950)));
   assert_eq!(parsed_rl.quota(), Some(DeciCredits::new(3_000)));
-  let empty_rl = parse_rate_limit_headers(&raw_response(200, b""));
+  let empty_rl = parse_rate_limit_headers(&HeaderMap::new());
   assert_eq!(empty_rl.remaining(), None);
 
   let bad_opts = EndpointOptions::official(Environment::Mainnet).with_rest_url("ftp://bad");
@@ -347,22 +342,33 @@ fn http_clients_sync_async_accessors_codecs_rate_limits_and_errors() {
   assert!(enc_err.is_encode());
   assert!(!enc_err.to_string().is_empty());
 
-  let markets = sync_client
+  let markets_resp = sync_client
     .execute_with_codec(&GetMarketInfo::new(), &DefaultJsonCodec::default())
     .unwrap();
+  assert_eq!(markets_resp.status(), StatusCode::OK);
+  let markets = markets_resp.into_body();
   assert_eq!(markets[0].symbol().as_str(), "BTC");
 
-  let created = sync_client.execute(&sample_limit_order_op()).unwrap();
+  let created = sync_client
+    .execute(&sample_limit_order_op())
+    .unwrap()
+    .into_body();
   assert_eq!(created.order_id(), OrderId::new(4_242));
 
   let auth_err = sync_client.execute(&GetMarketInfo::new()).unwrap_err();
   assert!(auth_err.is_decode());
   match auth_err {
-    HttpClientError::Decode(DecodeError::Api(api)) => {
-      assert!(api.is_signature_expired());
-      assert_eq!(api.error_id(), Some(&ErrorId::SignatureExpired));
+    HttpClientError::Decode(failed) => {
+      assert_eq!(failed.response().status(), StatusCode::UNAUTHORIZED);
+      match failed.error() {
+        DecodeError::Api(api) => {
+          assert!(api.is_signature_expired());
+          assert_eq!(api.error_id(), Some(&ErrorId::SignatureExpired));
+        }
+        other => panic!("expected DecodeError::Api, got {other:?}"),
+      }
     }
-    other => panic!("expected DecodeError::Api, got {other:?}"),
+    other => panic!("expected HttpClientError::Decode, got {other:?}"),
   }
 
   let gw_err = sync_client.execute(&GetMarketInfo::new()).unwrap_err();
@@ -402,10 +408,12 @@ fn http_clients_sync_async_accessors_codecs_rate_limits_and_errors() {
   let codec = DefaultJsonCodec::default();
   let exec_fut = async_client.execute_with_codec(&market_info_op, &codec);
   assert_send(&exec_fut);
-  let markets2 = block_on(exec_fut).unwrap();
+  let markets2 = block_on(exec_fut).unwrap().into_body();
   assert_eq!(markets2.len(), 1);
 
-  let created2 = block_on(async_client.execute(&sample_limit_order_op())).unwrap();
+  let created2 = block_on(async_client.execute(&sample_limit_order_op()))
+    .unwrap()
+    .into_body();
   assert_eq!(created2.order_id(), OrderId::new(4_242));
 
   assert!(
