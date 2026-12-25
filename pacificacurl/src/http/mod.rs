@@ -81,8 +81,7 @@ pub fn build_raw_request(
 /// [`HeaderMap`].
 ///
 /// Accepts `&HeaderMap` so callers can parse rate-limit headers uniformly from both successful
-/// [`Response`](tidecurl_transport::http_types::Response) values and failed [`FailedResponse`]
-/// responses.
+/// [`Response`] values and failed [`FailedResponse`] responses.
 pub fn parse_rate_limit_headers(headers: &HeaderMap) -> PacificaRateLimitHeaders {
   PacificaRateLimitHeaders::parse(
     headers
