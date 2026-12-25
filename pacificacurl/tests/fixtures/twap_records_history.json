@@ -1,0 +1,10 @@
+{
+  "success": true,
+  "data": {
+    "records": [],
+    "next_cursor": null,
+    "has_more": false
+  },
+  "error": null,
+  "code": null
+}

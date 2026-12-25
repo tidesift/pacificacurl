@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "data": {
+    "total_borrowed": "29089.906091",
+    "total_borrowable": "9185325.204817",
+    "utilization_max": "0.2",
+    "auto_lender_entry_threshold": "1000",
+    "utilization": "0.003167",
+    "borrow_rate_apr": "0.0103939",
+    "borrow_rate_apy": "0.0104481",
+    "lend_rate_apr": "0.00003292",
+    "lend_rate_apy": "0.00003292",
+    "last_interest_accrual_at": 1798202040000,
+    "last_interest_payout_at": 1798200041899,
+    "updated_at": 1798202091916
+  },
+  "error": null,
+  "code": null
+}

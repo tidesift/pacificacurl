@@ -1,0 +1,68 @@
+{
+  "success": true,
+  "data": {
+    "lakes": [
+      {
+        "address": "CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh",
+        "creator": "9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu",
+        "manager": "9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu",
+        "nickname": "Sample Solana Vault",
+        "lp_shares": "0",
+        "manager_shares": "100",
+        "lp_balance": "0",
+        "manager_balance": "100",
+        "last_checked_equity": "100",
+        "high_watermark": "100",
+        "created_at": 1795936824660,
+        "config": {
+          "deposit_cap": "1000000",
+          "manager_profit_share": "0.1",
+          "manager_loss_share": "0",
+          "deposit_min_duration_ms": 86400000,
+          "manager_min_balance_portion": "0.1"
+        },
+        "referrer": null
+      },
+      {
+        "address": "11111111111111111111111111111111",
+        "creator": "0x0000000000000000000000000000000000000001",
+        "manager": "0x0000000000000000000000000000000000000001",
+        "nickname": "Sample EVM Vault",
+        "lp_shares": "200",
+        "manager_shares": "0",
+        "lp_balance": "200",
+        "manager_balance": "0",
+        "last_checked_equity": "200",
+        "high_watermark": "200",
+        "created_at": 1798047017895,
+        "config": {
+          "deposit_cap": "5000"
+        }
+      },
+      {
+        "address": "CHGzLSuR3Fxu6hnuq2HT3D4WS1jYzRtiazbXCfNT2kCh",
+        "creator": "9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu",
+        "manager": "9Kh7rsNVMPLoEtw7ztX3p26Qomfdca14xdR1oQKMqEbu",
+        "nickname": "Sample Notify Vault",
+        "lp_shares": "20",
+        "manager_shares": "10",
+        "lp_balance": "20",
+        "manager_balance": "10",
+        "last_checked_equity": "30",
+        "high_watermark": "30",
+        "created_at": 1794727419515,
+        "config": {
+          "deposit_cap": "100000",
+          "manager_profit_share": "0.2",
+          "manager_loss_share": "0",
+          "deposit_min_duration_ms": 0,
+          "manager_min_balance_portion": "0.1",
+          "manager_liquidation_balance_portion": "0.05",
+          "withdrawal_notify_period_hours": 1
+        }
+      }
+    ]
+  },
+  "error": null,
+  "code": null
+}

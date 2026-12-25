@@ -13,12 +13,13 @@ pub use crate::rest::account::{AccountInfo, BuilderApproval, Position};
 use crate::{
   decimal::Decimal,
   enums::{
-    OperationType, OrderSide, OrderStatus, OrderType, StrategyStatus, StrategyType, TimeInForce,
-    TradeCause, TradeEventType, TradeSide, TriggerDirection, TriggerPriceType, TwapStatus,
+    InstrumentType, OperationType, OrderEvent, OrderSide, OrderStatus, OrderType, StrategyStatus,
+    StrategyType, TimeInForce, TradeCause, TradeEventType, TradeSide, TriggerDirection,
+    TriggerPriceType, TwapStatus,
   },
   error::InvalidBuilderFeeError,
   ids::{
-    BuilderCode, ClientOrderId, HistoryId, LastId, OrderId, SolanaPubkey, SolanaSignature,
+    BuilderCode, ClientOrderId, Cursor, HistoryId, LastId, OrderId, SolanaPubkey, SolanaSignature,
     StrategyId, Symbol, TimestampMs, TwapId,
   },
 };
@@ -612,6 +613,12 @@ pub struct OpenOrder {
   /// Optional client order identifier.
   #[cfg_attr(feature = "serde", serde(default))]
   client_order_id: Option<ClientOrderId>,
+  /// Optional parent strategy UUID for strategy-placed orders.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  parent_id: Option<StrategyId>,
   /// Market symbol.
   symbol: Symbol,
   /// Order side (`"bid"` or `"ask"`).
@@ -632,8 +639,26 @@ pub struct OpenOrder {
   /// Optional parent order ID for attached stop / TP-SL orders.
   #[cfg_attr(feature = "serde", serde(default))]
   stop_parent_order_id: Option<OrderId>,
+  /// Optional stop trigger reference price type.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  trigger_price_type: Option<TriggerPriceType>,
   /// Whether this order is reduce-only.
   reduce_only: bool,
+  /// Optional order expiration timestamp in Unix milliseconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  order_expiry: Option<TimestampMs>,
+  /// Optional market instrument category (`"perpetual"` or `"spot"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  instrument_type: Option<InstrumentType>,
   /// Creation timestamp in Unix milliseconds.
   created_at: TimestampMs,
   /// Last-update timestamp in Unix milliseconds.
@@ -646,7 +671,7 @@ pub struct OpenOrder {
   last_id: Option<LastId>,
 }
 
-/// Historical order record returned by `GET /api/v1/orders/history` and `/history_by_id`.
+/// Summarized historical order record returned by `GET /api/v1/orders/history`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -657,6 +682,12 @@ pub struct OrderHistoryItem {
   /// Optional client order identifier.
   #[cfg_attr(feature = "serde", serde(default))]
   client_order_id: Option<ClientOrderId>,
+  /// Optional parent strategy UUID for strategy-placed orders.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  parent_id: Option<StrategyId>,
   /// Market symbol.
   symbol: Symbol,
   /// Order side (`"bid"` or `"ask"`).
@@ -681,14 +712,87 @@ pub struct OrderHistoryItem {
   stop_parent_order_id: Option<OrderId>,
   /// Whether this order was reduce-only.
   reduce_only: bool,
+  /// Optional stop trigger reference price type.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  trigger_price_type: Option<TriggerPriceType>,
   /// Optional cancellation or rejection reason string.
   #[view(get(const = false))]
   #[cfg_attr(feature = "serde", serde(default))]
   reason: Option<Utf8Bytes>,
+  /// Optional market instrument category (`"perpetual"` or `"spot"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  instrument_type: Option<InstrumentType>,
   /// Creation timestamp in Unix milliseconds.
   created_at: TimestampMs,
   /// Last-update timestamp in Unix milliseconds.
   updated_at: TimestampMs,
+}
+
+/// Per-event order lifecycle record returned by `GET /api/v1/orders/history_by_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct OrderHistoryEvent {
+  /// Unique history event identifier.
+  history_id: HistoryId,
+  /// Exchange-assigned order ID.
+  order_id: OrderId,
+  /// Optional client order identifier.
+  #[cfg_attr(feature = "serde", serde(default))]
+  client_order_id: Option<ClientOrderId>,
+  /// Optional parent strategy UUID for strategy-placed orders.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  parent_id: Option<StrategyId>,
+  /// Market symbol.
+  symbol: Symbol,
+  /// Order side (`"bid"` or `"ask"`).
+  side: OrderSide,
+  /// Execution or limit price associated with this event.
+  price: Decimal,
+  /// Original order quantity.
+  initial_amount: Decimal,
+  /// Cumulative filled quantity as of this event.
+  filled_amount: Decimal,
+  /// Cumulative cancelled quantity as of this event.
+  cancelled_amount: Decimal,
+  /// Order lifecycle event category (`"make"`, `"cancel"`, `"fulfill_market"`, etc.).
+  event_type: OrderEvent,
+  /// Order execution type (`"limit"`, `"market"`, etc.).
+  order_type: OrderType,
+  /// Resulting order status (`"open"`, `"filled"`, `"cancelled"`, etc.).
+  order_status: OrderStatus,
+  /// Optional stop trigger price.
+  #[cfg_attr(feature = "serde", serde(default))]
+  stop_price: Option<Decimal>,
+  /// Optional parent order ID for stop / TP-SL legs.
+  #[cfg_attr(feature = "serde", serde(default))]
+  stop_parent_order_id: Option<OrderId>,
+  /// Whether this order is reduce-only.
+  reduce_only: bool,
+  /// Optional stop trigger reference price type.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  trigger_price_type: Option<TriggerPriceType>,
+  /// Optional market instrument category (`"perpetual"` or `"spot"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  instrument_type: Option<InstrumentType>,
+  /// Event timestamp in Unix milliseconds.
+  created_at: TimestampMs,
 }
 
 /// Private trade fill record returned by `GET /api/v1/trades/history`.
@@ -704,6 +808,12 @@ pub struct AccountTrade {
   /// Optional client order identifier.
   #[cfg_attr(feature = "serde", serde(default))]
   client_order_id: Option<ClientOrderId>,
+  /// Optional parent strategy UUID for strategy-placed fills.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  parent_id: Option<StrategyId>,
   /// Market symbol.
   symbol: Symbol,
   /// Filled base quantity.
@@ -714,6 +824,12 @@ pub struct AccountTrade {
   entry_price: Decimal,
   /// Trading fee charged on this fill.
   fee: Decimal,
+  /// Optional native spot fee paid on spot-buy fills.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  spot_fee: Option<Decimal>,
   /// Realized PnL from this fill.
   pnl: Decimal,
   /// Maker or taker role (`"fulfill_maker"` or `"fulfill_taker"`).
@@ -891,8 +1007,8 @@ pub struct EditOrderStrategy {
 }
 
 /// Request payload for `POST /api/v1/order_strategies/cancel` (`type: "cancel_order_strategy"`).
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, View)]
-#[view(view = copy, new(const, attrs(inline)), get(const, attrs(inline)))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct CancelOrderStrategy {
@@ -900,72 +1016,251 @@ pub struct CancelOrderStrategy {
   strategy_id: StrategyId,
 }
 
-/// Server-side order strategy read model returned by
-/// `GET /api/v1/order_strategies/{open,history,by_id}`.
+/// Opaque JSON object placeholder for strategy-type-specific `params` and `state` objects inside
+/// [`OrderStrategyDefinition`] and [`OrderStrategy`].
+///
+/// Validates that the wire value is a JSON object while tolerating strategy-specific keys under
+/// `strict-serde` without requiring `serde_json::Value` in `no_std + alloc` builds.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, View)]
+#[view(view = copy, new(const, attrs(inline)))]
+pub struct StrategyOpaqueObject;
+
+#[cfg(feature = "serde")]
+const _: () = {
+  use core::fmt;
+
+  use serde::{
+    Deserializer, Serializer,
+    de::{IgnoredAny, MapAccess, Visitor},
+    ser::SerializeMap,
+  };
+
+  impl Serialize for StrategyOpaqueObject {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+      let map = serializer.serialize_map(Some(0))?;
+      map.end()
+    }
+  }
+
+  impl<'de> Deserialize<'de> for StrategyOpaqueObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+      struct ObjectVisitor;
+
+      impl<'de> Visitor<'de> for ObjectVisitor {
+        type Value = StrategyOpaqueObject;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+          formatter.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+          while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+          Ok(StrategyOpaqueObject)
+        }
+      }
+
+      deserializer.deserialize_map(ObjectVisitor)
+    }
+  }
+};
+
+/// Strategy definition (`strategy_type` and strategy-specific `params`) returned inside
+/// [`OrderStrategy::definition`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct OrderStrategyDefinition {
+  /// Strategy type discriminator.
+  strategy_type: StrategyType,
+  /// Strategy-type-specific parameter object.
+  #[cfg_attr(feature = "serde", serde(default))]
+  params: StrategyOpaqueObject,
+}
+
+/// Child order metadata tracked inside [`OrderStrategy::owned_orders`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct OrderStrategyOwnedOrder {
+  /// Exchange-assigned order ID.
+  order_id: OrderId,
+  /// Previous order ID replaced by this order (for example, during chase repricing).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  prev_order_id: Option<OrderId>,
+  /// Whether this child order is currently open.
+  is_open: bool,
+  /// Optional client order identifier.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  client_order_id: Option<ClientOrderId>,
+  /// Optional client order identifier of an attached take-profit leg.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  take_profit_client_order_id: Option<ClientOrderId>,
+  /// Optional client order identifier of an attached stop-loss leg.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  stop_loss_client_order_id: Option<ClientOrderId>,
+}
+
+/// Server-side order strategy read model returned by `GET /api/v1/order_strategies` and
+/// `GET /api/v1/order_strategies/{strategy_id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct OrderStrategy {
-  /// Server-assigned strategy identifier (also attached as `parent_id` on child orders).
+  /// Server-assigned strategy UUID (also attached as `parent_id` on child orders).
   strategy_id: StrategyId,
-  /// Strategy type (`chase`, `conditional`, `oco`, `trailing_stop`, `swarm`, `atomic`, `twap`, ...).
+  /// Definition revision counter, incremented on each edit.
+  revision: u64,
+  /// Owning account address.
+  #[view(get(const = false))]
+  account: Utf8Bytes,
+  /// Strategy type (`auto_chase`, `conditional`, `oco`, `trailing_stop`, `swarm`, `twap`, ...).
   strategy_type: StrategyType,
-  /// Current lifecycle status.
-  status: StrategyStatus,
-  /// Strategy configuration parameters.
-  params: OrderStrategyParams,
-  /// Optional scheduled start time in Unix milliseconds.
+  /// Strategy definition (`strategy_type` and strategy-specific `params`).
+  definition: OrderStrategyDefinition,
+  /// Current lifecycle state (`pending`, `open`, `paused`, `completed`, `cancelled`, `expired`, `failed`).
+  lifecycle: StrategyStatus,
+  /// Sub-phase while `lifecycle == open` (`armed` or `running`).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
-  scheduled_start_at: Option<TimestampMs>,
-  /// Optional scheduled end time in Unix milliseconds.
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
-  scheduled_end_at: Option<TimestampMs>,
-  /// Optional terminal reason when cancelled or failed.
+  phase: Option<StrategyStatus>,
+  /// Optional terminal reason when finished (`user_cancel`, `boundary_cancel`, etc.).
   #[view(get(const = false))]
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   terminal_reason: Option<Utf8Bytes>,
+  /// Strategy-type-specific execution progress object.
+  #[cfg_attr(feature = "serde", serde(default))]
+  state: StrategyOpaqueObject,
+  /// Last trade history ID processed by the strategy.
+  #[cfg_attr(feature = "serde", serde(default))]
+  applied_trade_history_id: u64,
+  /// Last order history ID processed by the strategy.
+  #[cfg_attr(feature = "serde", serde(default))]
+  applied_order_history_id: u64,
+  /// Optional expiry timestamp in Unix milliseconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  expires_at_ms: Option<TimestampMs>,
+  /// Optional scheduled start time in Unix milliseconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  scheduled_start_at_ms: Option<TimestampMs>,
+  /// Optional scheduled end time in Unix milliseconds.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  scheduled_end_at_ms: Option<TimestampMs>,
   /// Strategy creation timestamp in Unix milliseconds.
-  created_at: TimestampMs,
+  created_at_ms: TimestampMs,
   /// Strategy last-update timestamp in Unix milliseconds.
-  updated_at: TimestampMs,
+  updated_at_ms: TimestampMs,
+  /// Child orders placed by this strategy.
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "ThinVec::is_empty")
+  )]
+  owned_orders: ThinVec<OrderStrategyOwnedOrder>,
 }
 
-/// Timeline event entry returned by `GET /api/v1/order_strategies/timeline`.
+/// Paginated wrapper returned by `GET /api/v1/order_strategies`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct OrderStrategiesPage {
+  /// Matching order strategies in this page.
+  #[view(get(const = false))]
+  strategies: ThinVec<OrderStrategy>,
+  /// Total number of matching strategies.
+  total: u64,
+  /// Page limit applied by the server.
+  limit: u32,
+  /// Offset applied by the server.
+  offset: u32,
+  /// Whether more strategies exist past this page.
+  has_more: bool,
+}
+
+/// Timeline event entry returned by `GET /api/v1/order_strategies/{strategy_id}/timeline`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct OrderStrategyTimelineEvent {
-  /// Parent strategy identifier.
-  strategy_id: StrategyId,
-  /// Event name (for example, `"created"`, `"triggered"`, `"clip_placed"`, `"completed"`).
+  /// Entry discriminator (`"lifecycle"`, `"order"`, or `"trade"`).
   #[view(get(const = false))]
-  event: Utf8Bytes,
-  /// Optional child order ID generated by this event.
+  kind: Utf8Bytes,
+  /// Strategy lifecycle state (present when `kind == "lifecycle"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  lifecycle: Option<StrategyStatus>,
+  /// Optional terminal reason (present when `kind == "lifecycle"`).
+  #[view(get(const = false))]
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  terminal_reason: Option<Utf8Bytes>,
+  /// Child order ID (present when `kind` is `"order"` or `"trade"`).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   order_id: Option<OrderId>,
-  /// Optional diagnostic detail text.
-  #[view(get(const = false))]
+  /// Child order status (present when `kind == "order"`).
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
   )]
-  detail: Option<Utf8Bytes>,
-  /// Event timestamp in Unix milliseconds.
-  created_at: TimestampMs,
+  order_status: Option<OrderStatus>,
+  /// Child order type (present when `kind == "order"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  order_type: Option<OrderType>,
+  /// Order or trade execution price (present when `kind` is `"order"` or `"trade"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  price: Option<Decimal>,
+  /// Order or trade quantity (present when `kind` is `"order"` or `"trade"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  amount: Option<Decimal>,
+  /// Event timestamp formatted as ISO 8601 (for example, `"2026-10-20T08:00:00Z"`).
+  #[view(get(const = false))]
+  created_at: Utf8Bytes,
 }
 
 /// Request payload for `POST /api/v1/orders/twap/create` (`type: "create_twap_order"`).
@@ -1054,20 +1349,78 @@ pub struct CancelTwapOrder {
   client_order_id: Option<ClientOrderId>,
 }
 
-/// Identity object nested inside TWAP record responses (`identity: { kind, order_id }`).
+/// Active TWAP order returned by `GET /api/v1/orders/twap`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
+#[view(get(const, attrs(inline)))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+pub struct OpenTwapOrder {
+  /// Exchange-assigned TWAP order ID.
+  order_id: TwapId,
+  /// Optional client order identifier (UUID).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  client_order_id: Option<ClientOrderId>,
+  /// Market symbol.
+  symbol: Symbol,
+  /// Order side (`"bid"` or `"ask"`).
+  side: OrderSide,
+  /// Total target quantity across all sub-orders.
+  initial_amount: Decimal,
+  /// Cumulative filled quantity so far.
+  filled_amount: Decimal,
+  /// Whether sub-orders are reduce-only.
+  reduce_only: bool,
+  /// Maximum slippage per sub-order, in percent.
+  slippage_percent: Decimal,
+  /// Planned amount of each sub-order set at creation.
+  planned_sub_order_amount: Decimal,
+  /// Total number of planned sub-orders.
+  planned_sub_order_count: u32,
+  /// Number of planned sub-orders already processed.
+  past_sub_order_count: u32,
+  /// Total notional value (`price * amount`) filled across sub-orders.
+  total_filled_value: Decimal,
+  /// Expiration timestamp in Unix milliseconds.
+  expiration: TimestampMs,
+  /// Creation timestamp in Unix milliseconds.
+  created_at: TimestampMs,
+  /// Last-update timestamp in Unix milliseconds.
+  updated_at: TimestampMs,
+}
+
+/// Identity object nested inside TWAP record responses (`identity: { kind, ... }`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct TwapRecordIdentity {
-  /// Identity kind (for example, `"order"` or `"strategy"`).
+  /// Identity kind (`"order"` or `"strategy"`).
   #[view(get(const = false))]
   kind: Utf8Bytes,
-  /// Exchange-assigned TWAP order ID.
-  order_id: TwapId,
+  /// Exchange-assigned TWAP order ID (present when `kind == "order"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  order_id: Option<TwapId>,
+  /// Order strategy UUID (present when `kind == "strategy"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  strategy_id: Option<StrategyId>,
+  /// Strategy revision number (present when `kind == "strategy"`).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  revision: Option<u64>,
 }
 
-/// TWAP order record returned by `GET /api/v1/orders/twap/{open,history,records,records/history}`.
+/// TWAP order record returned by `GET /api/v1/twaps/history` and TWAP creation endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -1079,7 +1432,7 @@ pub struct TwapOrder {
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   identity: Option<TwapRecordIdentity>,
-  /// Direct TWAP order ID on legacy `/orders/twap/open` endpoints.
+  /// Direct TWAP order ID on legacy `/orders/twap` endpoints.
   #[cfg_attr(
     feature = "serde",
     serde(default, skip_serializing_if = "Option::is_none")
@@ -1106,8 +1459,12 @@ pub struct TwapOrder {
   /// Whether clip schedule/size is randomized.
   #[cfg_attr(feature = "serde", serde(default))]
   randomize: bool,
-  /// Maximum per-clip slippage percentage.
-  slippage_percent: Decimal,
+  /// Optional maximum per-clip slippage percentage (`None` on strategy-backed TWAPs).
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  slippage_percent: Option<Decimal>,
   /// Optional hard price limit.
   #[cfg_attr(feature = "serde", serde(default))]
   price_limit: Option<Decimal>,
@@ -1123,7 +1480,7 @@ pub struct TwapOrder {
     serde(default, skip_serializing_if = "Option::is_none")
   )]
   placed_clip_count: Option<u32>,
-  /// Lifecycle status (`"active"`, `"completed"`, `"cancelled"`, etc.).
+  /// Lifecycle status (`"active"`, `"completed"`, `"cancelled"`, `"expired"`, `"failed"`).
   status: TwapStatus,
   /// Optional terminal explanation when stopped early.
   #[view(get(const = false))]
@@ -1142,7 +1499,7 @@ pub struct TwapOrder {
   capabilities: ThinVec<Utf8Bytes>,
 }
 
-/// Paginated wrapper returned by `GET /api/v1/orders/twap/records/history` (`{ "records": [...] }`).
+/// Paginated wrapper returned inside `data` by `GET /api/v1/twaps/history`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(get(const, attrs(inline)))]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -1151,6 +1508,15 @@ pub struct TwapRecordsPage {
   /// TWAP records in this page.
   #[view(get(const = false))]
   records: ThinVec<TwapOrder>,
+  /// Cursor for the next page, if any.
+  #[cfg_attr(
+    feature = "serde",
+    serde(default, skip_serializing_if = "Option::is_none")
+  )]
+  next_cursor: Option<Cursor>,
+  /// Whether additional pages exist.
+  #[cfg_attr(feature = "serde", serde(default))]
+  has_more: bool,
 }
 
 /// Request payload for `POST /api/v1/print/create` (`type: "create_print_order"`).

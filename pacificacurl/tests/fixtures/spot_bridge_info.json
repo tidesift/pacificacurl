@@ -1,0 +1,23 @@
+{
+  "success": true,
+  "data": [
+    {
+      "symbol": "SOL",
+      "minimum_deposit": "0.17",
+      "withdrawal_fee": "0.017",
+      "bridge_program": "pCfaNAkGHrYHT3YtJVs1BCMoGaKi99McWzL9CALFbEx",
+      "mint": null,
+      "decimals": 9
+    },
+    {
+      "symbol": "USDC",
+      "minimum_deposit": "10",
+      "withdrawal_fee": "1",
+      "bridge_program": "pCfAcxHSHgntL64c8DTE4uGKWgKDbJdighG1cFNsH4C",
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "decimals": 6
+    }
+  ],
+  "error": null,
+  "code": null
+}

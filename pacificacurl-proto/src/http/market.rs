@@ -1,6 +1,8 @@
 //! Public market data, orderbook, trades, candlesticks, funding history, fee tiers, money market,
 //! and spot bridge REST operations (`GET /api/v1/*`, strictly bodyless for CloudFront).
 
+use std::format;
+
 use pacificacurl_types::{
   ApiResponse, CandleInterval, Cursor, DeciCredits, Symbol, ThinVec, TimestampMs, Utf8Bytes,
   rest::market::{
@@ -343,7 +345,7 @@ impl HttpOperation for GetFundingRateHistory {
   }
 }
 
-/// Fetches 30-day rolling volume maker/taker fee tiers (`GET /info/fee_levels`).
+/// Fetches 30-day rolling volume maker/taker fee tiers (`GET /info/fees`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, View)]
 #[view(view = copy, new(const, attrs(inline)))]
 pub struct GetFeeLevels;
@@ -353,7 +355,7 @@ impl HttpOperation for GetFeeLevels {
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     Ok(encode_bodyless_get(
-      Utf8Bytes::from_static("/info/fee_levels"),
+      Utf8Bytes::from_static("/info/fees"),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -393,7 +395,7 @@ impl HttpOperation for GetLoanPool {
   }
 }
 
-/// Fetches spot collateral eligibility and haircut parameters (`GET /spot/assets`).
+/// Fetches spot collateral eligibility and haircut parameters (`GET /spot_assets`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, View)]
 #[view(view = copy, new(const, attrs(inline)))]
 pub struct GetSpotAssets;
@@ -403,7 +405,7 @@ impl HttpOperation for GetSpotAssets {
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     Ok(encode_bodyless_get(
-      Utf8Bytes::from_static("/spot/assets"),
+      Utf8Bytes::from_static("/spot_assets"),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -419,7 +421,7 @@ impl HttpOperation for GetSpotAssets {
 }
 
 /// Fetches on-chain Solana bridge deposit/withdrawal parameters across all assets
-/// (`GET /spot/bridge/info`).
+/// (`GET /spot_assets/bridge/info`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, View)]
 #[view(view = copy, new(const, attrs(inline)))]
 pub struct GetSpotBridgeInfo;
@@ -429,7 +431,7 @@ impl HttpOperation for GetSpotBridgeInfo {
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
     Ok(encode_bodyless_get(
-      Utf8Bytes::from_static("/spot/bridge/info"),
+      Utf8Bytes::from_static("/spot_assets/bridge/info"),
       DeciCredits::ONE_CREDIT,
     ))
   }
@@ -445,7 +447,7 @@ impl HttpOperation for GetSpotBridgeInfo {
 }
 
 /// Fetches on-chain Solana bridge parameters for a single asset
-/// (`GET /spot/bridge/parameters?symbol=...`).
+/// (`GET /spot_assets/bridge/parameters/{symbol}`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]
 #[view(new(const, attrs(inline)), get(const, attrs(inline)))]
 pub struct GetSpotBridgeParameters {
@@ -457,15 +459,18 @@ impl HttpOperation for GetSpotBridgeParameters {
   type Response = BridgeInfo;
 
   fn encode<C: JsonCodec>(&self, _codec: &C) -> Result<EncodedRequest, EncodeError> {
-    if self.symbol.as_str().is_empty() {
+    let sym = self.symbol.as_str();
+    if sym.is_empty()
+      || sym
+        .bytes()
+        .any(|b| matches!(b, b'/' | b'?' | b'#' | b'\\') || b.is_ascii_whitespace())
+    {
       return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
-        "bridge parameters symbol must not be empty",
+        "bridge parameters symbol must be a non-empty path segment",
       )));
     }
-    let mut query = QueryBuilder::new();
-    query.push_str("symbol", self.symbol.as_str());
     Ok(encode_bodyless_get(
-      utf8_from_string(query.finish("/spot/bridge/parameters")),
+      utf8_from_string(format!("/spot_assets/bridge/parameters/{sym}")),
       DeciCredits::ONE_CREDIT,
     ))
   }

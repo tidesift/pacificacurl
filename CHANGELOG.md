@@ -9,6 +9,13 @@ request, and `release.yml` publishes the released section as the GitHub Release 
 
 ## Unreleased
 
+### Fixed
+
+- Align Pacifica REST endpoint paths, query parameters, and wire models across `pacificacurl-types` and `pacificacurl-proto` with live Mainnet and Testnet responses:
+  - Fix REST paths and parameters for `GetFeeLevels` (`/info/fees`), `GetSpotAssets` (`/spot_assets`), `GetSpotBridgeInfo` (`/spot_assets/bridge/info`), `GetSpotBridgeParameters` (`/spot_assets/bridge/parameters/{symbol}`), `GetEquityHistory` (`/portfolio` with required `time_range`), `GetBalanceHistory` (`/account/balance/history` with optional `include_trades`), `GetAccountLoanInfo` (`/account/loan`), `GetAccountInfo` (optional `full`), `GetOpenOrderStrategies` (`/order_strategies` returning `OrderStrategiesPage`), `GetOrderStrategyById` (`/order_strategies/{strategy_id}?account=...`), `GetOrderStrategyTimeline` (`/order_strategies/{strategy_id}/timeline?account=...`), `GetOpenTwapOrders` (`/orders/twap` returning `OpenTwapOrder`), and `GetTwapRecordsHistory` (`/twaps/history`).
+  - Update `StrategyId` to a UUID string newtype (`string_id_newtype!`, `#[cfg(any(feature = "std", feature = "alloc"))]`) and update `OrderStrategy`, `OrderStrategyTimelineEvent`, `OrderHistoryEvent` (for `GetOrderHistoryById`), `OpenOrder`, `OrderHistoryItem`, `AccountTrade`, `FeeLevel`, `LoanPoolState`, `SpotAsset`, `BridgeInfo`, `AccountInfo` (`AccountSpotBalance`), `Position`, `AccountFundingHistoryItem`, `EquityHistoryPoint`, `AccountLoanInfo` (`AccountLoanSpotBalance`), `LakeInfo` (`LakeConfig`, `LakeListResponse`, accepting both Solana and EVM `0x` wallet addresses), `TwapRecordIdentity`, `TwapOrder`, and `TwapRecordsPage`.
+  - Add missing documented and live enum variants to `TradeCause`, `ErrorId`, `OrderType`, `OrderEvent`, `StrategyType`, `StrategyStatus`, `PrivacyMode`, and `BalanceEventType`, and add sanitized live JSON fixture tests (`pacificacurl/tests/live_fixtures.rs`).
+
 ### Changed
 
 - **Breaking:** Preserve full HTTP responses on both success and decode failure in `pacificacurl::http`:

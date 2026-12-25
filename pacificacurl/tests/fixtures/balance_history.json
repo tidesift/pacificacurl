@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "data": [
+    {
+      "amount": "-225.03588",
+      "balance": "23.592344",
+      "pending_balance": "0",
+      "event_type": "backstop_liquidation",
+      "created_at": 1796291531160
+    },
+    {
+      "amount": "0.003628",
+      "balance": "248.628224",
+      "pending_balance": "0",
+      "event_type": "funding",
+      "created_at": 1796288404130
+    },
+    {
+      "amount": "0.000001",
+      "balance": "1100.00003",
+      "pending_balance": "0",
+      "event_type": "loan_interest_payout",
+      "created_at": 1798200041191
+    }
+  ],
+  "next_cursor": "1111cRL57",
+  "has_more": true
+}

@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "data": {
+    "strategies": [],
+    "total": 0,
+    "limit": 5,
+    "offset": 0,
+    "has_more": false
+  },
+  "error": null,
+  "code": null
+}

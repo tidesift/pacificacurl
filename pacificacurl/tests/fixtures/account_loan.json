@@ -1,0 +1,57 @@
+{
+  "success": true,
+  "data": {
+    "borrowed": "0",
+    "pending_interest": "0",
+    "collateral_utilization": "0",
+    "total_interest_earned": "6.722997",
+    "total_interest_paid": "0",
+    "spot_balances": [
+      {
+        "symbol": "BTC",
+        "amount": "0.0188",
+        "ltv_ratio": "0.85",
+        "market_value": "946.392",
+        "collateral_value": "804.4332"
+      },
+      {
+        "symbol": "ETH",
+        "amount": "0.4726",
+        "ltv_ratio": "0.8",
+        "market_value": "760.74422",
+        "collateral_value": "608.595376"
+      },
+      {
+        "symbol": "JUP",
+        "amount": "350",
+        "ltv_ratio": "0.5",
+        "market_value": "71.104712",
+        "collateral_value": "35.552356"
+      },
+      {
+        "symbol": "PENGU",
+        "amount": "14000",
+        "ltv_ratio": "0.5",
+        "market_value": "47.694123",
+        "collateral_value": "23.847062"
+      },
+      {
+        "symbol": "SOL",
+        "amount": "110.169",
+        "ltv_ratio": "0.8",
+        "market_value": "6866.018519",
+        "collateral_value": "5492.814816"
+      },
+      {
+        "symbol": "WIF",
+        "amount": "580",
+        "ltv_ratio": "0.5",
+        "market_value": "69.454442",
+        "collateral_value": "34.727221"
+      }
+    ],
+    "updated_at": 1798202343202
+  },
+  "error": null,
+  "code": null
+}

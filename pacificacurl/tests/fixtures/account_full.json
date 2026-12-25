@@ -1,0 +1,31 @@
+{
+  "success": true,
+  "data": {
+    "balance": "2850789.741958",
+    "fee_level": 0,
+    "maker_fee": "0.00015",
+    "taker_fee": "0.0004",
+    "account_equity": "1598871.978559",
+    "cross_account_equity": "1598871.978559",
+    "print_order_equity": "0",
+    "total_account_equity": "1598871.978559",
+    "spot_market_value": "0",
+    "spot_collateral": "0",
+    "available_to_spend": "1464402.58061",
+    "available_to_withdraw": "1397167.881635",
+    "pending_balance": "0",
+    "daily_withdraw_amount_usd": "0",
+    "effective_daily_deposit_limit_usd": "500000",
+    "effective_daily_withdraw_limit_usd": "500000",
+    "pending_interest": "0",
+    "total_margin_used": "134469.39795",
+    "cross_mmr": "38458.899121",
+    "positions_count": 2,
+    "orders_count": 0,
+    "stop_orders_count": 0,
+    "spot_balances": [],
+    "updated_at": 1798202322413
+  },
+  "error": null,
+  "code": null
+}
