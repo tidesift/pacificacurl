@@ -1,5 +1,8 @@
 use super::VERSION;
 
+#[cfg(all(feature = "std", feature = "transport", feature = "serde"))]
+mod offline;
+
 #[test]
 fn version_is_non_empty() {
   assert!(!VERSION.is_empty());
