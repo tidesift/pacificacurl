@@ -332,21 +332,37 @@ pub(crate) fn encode_batch_orders_body<C: JsonCodec>(
   batch: &BatchOrderRequest,
   codec: &C,
 ) -> Result<Vec<u8>, EncodeError> {
-  if batch.actions().is_empty() {
+  if !(1..=10).contains(&batch.actions().len()) {
     return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
-      "batch order request must contain at least one action",
+      "batch order request must contain between 1 and 10 actions",
     )));
   }
   let mut encoded_actions = Vec::with_capacity(batch.actions().len());
   for action in batch.actions() {
-    let op = action.operation_type().as_str();
-    let data = match action {
-      BatchAction::CreateLimit(env) => flatten_signed_envelope_value(env, codec)?,
-      BatchAction::CreateMarket(env) => flatten_signed_envelope_value(env, codec)?,
-      BatchAction::Edit(env) => flatten_signed_envelope_value(env, codec)?,
-      BatchAction::Cancel(env) => flatten_signed_envelope_value(env, codec)?,
-      BatchAction::CancelStop(env) => flatten_signed_envelope_value(env, codec)?,
-      BatchAction::CancelAll(env) => flatten_signed_envelope_value(env, codec)?,
+    let (op, data) = match action {
+      BatchAction::CreateLimit(env) => ("Create", flatten_signed_envelope_value(env, codec)?),
+      BatchAction::CreateMarket(env) => {
+        ("CreateMarket", flatten_signed_envelope_value(env, codec)?)
+      }
+      BatchAction::Edit(env) => {
+        let edit = env.data();
+        if edit.order_id().is_some() == edit.client_order_id().is_some() {
+          return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+            "edit_order requires exactly one of order_id or client_order_id",
+          )));
+        }
+        ("Edit", flatten_signed_envelope_value(env, codec)?)
+      }
+      BatchAction::Cancel(env) => ("Cancel", flatten_signed_envelope_value(env, codec)?),
+      BatchAction::CancelStop(env) => (
+        "CancelStopOrder",
+        flatten_signed_envelope_value(env, codec)?,
+      ),
+      BatchAction::CancelAll(_) => {
+        return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+          "cancel-all is not supported in a batch order request",
+        )));
+      }
       _ => {
         return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
           "unsupported batch action variant",

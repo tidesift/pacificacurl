@@ -145,6 +145,8 @@ fn standalone_stop_signing_and_post_share_nested_order() {
   for misplaced in [
     br#"{"symbol":"BTC","side":"bid","stop_order":{"amount":"0.1","stop_price":"48000","price":"47950"}}"#.as_slice(),
     br#"{"symbol":"BTC","side":"bid","stop_order":{"amount":"0.1","stop_price":"48000"},"limit_price":"47950"}"#,
+    br#"{"symbol":"BTC","side":"bid","amount":"0.1","stop_price":"48000","limit_price":"47950"}"#,
+    br#"{"symbol":"BTC","side":"bid","amount":"0.1","stop_price":"48000","limit_price":null}"#,
   ] {
     assert!(codec.decode_slice::<CreateStopOrder>(misplaced).is_err());
   }
