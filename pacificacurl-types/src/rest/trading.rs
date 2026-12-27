@@ -302,8 +302,6 @@ pub struct CreateMarketOrder {
   with(attrs(inline)),
   get(const, attrs(inline))
 )]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
 pub struct CreateStopOrder {
   /// Case-sensitive market symbol.
   symbol: Symbol,
@@ -315,44 +313,172 @@ pub struct CreateStopOrder {
   stop_price: Decimal,
   /// Optional limit execution price upon trigger (`None` = stop-market).
   #[view(option, default(value = None))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
   price: Option<Decimal>,
   /// Optional reference price source for trigger evaluation.
   #[view(option, default(value = None))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
   trigger_price_type: Option<TriggerPriceType>,
   /// Restrict triggered order to only reducing an existing position.
   #[view(default(value = false))]
-  #[cfg_attr(feature = "serde", serde(default))]
   reduce_only: bool,
   /// Optional client order identifier (UUID).
   #[view(option, default(value = None))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
   client_order_id: Option<ClientOrderId>,
   /// Optional Builder Program code.
   #[view(option, default(value = None))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
   builder_code: Option<BuilderCode>,
   /// Optional per-order builder fee rate override.
   #[view(option, default(value = None))]
-  #[cfg_attr(
-    feature = "serde",
-    serde(default, skip_serializing_if = "Option::is_none")
-  )]
   fee_rate: Option<Decimal>,
 }
+
+#[cfg(feature = "serde")]
+const _: () = {
+  use serde::{
+    Deserializer, Serializer,
+    de::{Error as DeError, IgnoredAny},
+    ser::SerializeMap,
+  };
+
+  #[derive(Serialize)]
+  struct StopOrderRef<'a> {
+    amount: &'a Decimal,
+    stop_price: &'a Decimal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_price: Option<&'a Decimal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trigger_price_type: Option<&'a TriggerPriceType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_order_id: Option<&'a ClientOrderId>,
+  }
+
+  impl Serialize for CreateStopOrder {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+      let stop_order = StopOrderRef {
+        amount: &self.amount,
+        stop_price: &self.stop_price,
+        limit_price: self.price.as_ref(),
+        trigger_price_type: self.trigger_price_type.as_ref(),
+        client_order_id: self.client_order_id.as_ref(),
+      };
+      let mut map = serializer.serialize_map(None)?;
+      map.serialize_entry("symbol", &self.symbol)?;
+      map.serialize_entry("side", &self.side)?;
+      map.serialize_entry("stop_order", &stop_order)?;
+      map.serialize_entry("reduce_only", &self.reduce_only)?;
+      if let Some(builder_code) = &self.builder_code {
+        map.serialize_entry("builder_code", builder_code)?;
+      }
+      if let Some(fee_rate) = &self.fee_rate {
+        map.serialize_entry("fee_rate", fee_rate)?;
+      }
+      map.end()
+    }
+  }
+
+  #[derive(Deserialize)]
+  #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+  struct StopOrderInput {
+    amount: Decimal,
+    stop_price: Decimal,
+    #[serde(default)]
+    limit_price: Option<Decimal>,
+    #[serde(default)]
+    trigger_price_type: Option<TriggerPriceType>,
+    #[serde(default)]
+    client_order_id: Option<ClientOrderId>,
+    #[serde(rename = "price", default, deserialize_with = "present")]
+    legacy_price: Option<Option<IgnoredAny>>,
+  }
+
+  fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+  ) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+  }
+
+  #[derive(Deserialize)]
+  #[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+  struct CreateStopOrderInput {
+    symbol: Symbol,
+    side: OrderSide,
+    #[serde(default, deserialize_with = "present")]
+    stop_order: Option<Option<StopOrderInput>>,
+    #[serde(default, deserialize_with = "present")]
+    amount: Option<Option<Decimal>>,
+    #[serde(default, deserialize_with = "present")]
+    stop_price: Option<Option<Decimal>>,
+    #[serde(default, deserialize_with = "present")]
+    price: Option<Option<Decimal>>,
+    #[serde(rename = "limit_price", default, deserialize_with = "present")]
+    root_limit_price: Option<Option<IgnoredAny>>,
+    #[serde(default, deserialize_with = "present")]
+    trigger_price_type: Option<Option<TriggerPriceType>>,
+    #[serde(default, deserialize_with = "present")]
+    client_order_id: Option<Option<ClientOrderId>>,
+    #[serde(default)]
+    reduce_only: bool,
+    #[serde(default)]
+    builder_code: Option<BuilderCode>,
+    #[serde(default)]
+    fee_rate: Option<Decimal>,
+  }
+
+  impl<'de> Deserialize<'de> for CreateStopOrder {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+      let input = CreateStopOrderInput::deserialize(deserializer)?;
+      if input.root_limit_price.is_some() {
+        return Err(D::Error::custom("unexpected root limit_price"));
+      }
+      let stop = match input.stop_order {
+        Some(nested) => {
+          if input.amount.is_some()
+            || input.stop_price.is_some()
+            || input.price.is_some()
+            || input.trigger_price_type.is_some()
+            || input.client_order_id.is_some()
+          {
+            return Err(D::Error::custom(
+              "stop order cannot mix nested and flat fields",
+            ));
+          }
+          let nested = nested.ok_or_else(|| D::Error::custom("stop_order cannot be null"))?;
+          if nested.legacy_price.is_some() {
+            return Err(D::Error::custom(
+              "stop order cannot use price inside stop_order",
+            ));
+          }
+          nested
+        }
+        None => StopOrderInput {
+          amount: input
+            .amount
+            .flatten()
+            .ok_or_else(|| D::Error::missing_field("amount"))?,
+          stop_price: input
+            .stop_price
+            .flatten()
+            .ok_or_else(|| D::Error::missing_field("stop_price"))?,
+          limit_price: input.price.flatten(),
+          trigger_price_type: input.trigger_price_type.flatten(),
+          client_order_id: input.client_order_id.flatten(),
+          legacy_price: None,
+        },
+      };
+      Ok(Self {
+        symbol: input.symbol,
+        side: input.side,
+        amount: stop.amount,
+        stop_price: stop.stop_price,
+        price: stop.limit_price,
+        trigger_price_type: stop.trigger_price_type,
+        reduce_only: input.reduce_only,
+        client_order_id: stop.client_order_id,
+        builder_code: input.builder_code,
+        fee_rate: input.fee_rate,
+      })
+    }
+  }
+};
 
 /// Request payload for `POST /api/v1/positions/tpsl` (`type: "set_position_tpsl"`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, View)]

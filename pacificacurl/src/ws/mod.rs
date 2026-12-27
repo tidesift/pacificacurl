@@ -372,17 +372,20 @@ impl<T: SyncWsTransport> SyncWsClient<T> {
     while let Some(action) = self.session.poll_outbound() {
       match action {
         WsOutbound::SendText(text) => {
-          self
+          if let Err(err) = self
             .transport
             .send_frame(WsFrame::Text(text.as_str().to_owned()))
-            .map_err(WsClientError::Transport)?;
+          {
+            self.session.on_disconnected();
+            return Err(WsClientError::Transport(err));
+          }
           sent += 1;
         }
         WsOutbound::SendPong(payload) => {
-          self
-            .transport
-            .send_frame(WsFrame::Pong(payload))
-            .map_err(WsClientError::Transport)?;
+          if let Err(err) = self.transport.send_frame(WsFrame::Pong(payload)) {
+            self.session.on_disconnected();
+            return Err(WsClientError::Transport(err));
+          }
           sent += 1;
         }
         WsOutbound::Reconnect => {
@@ -654,19 +657,21 @@ impl<T: AsyncWsTransport> AsyncWsClient<T> {
     while let Some(action) = self.session.poll_outbound() {
       match action {
         WsOutbound::SendText(text) => {
-          self
+          if let Err(err) = self
             .transport
             .send_frame(WsFrame::Text(text.as_str().to_owned()))
             .await
-            .map_err(WsClientError::Transport)?;
+          {
+            self.session.on_disconnected();
+            return Err(WsClientError::Transport(err));
+          }
           sent += 1;
         }
         WsOutbound::SendPong(payload) => {
-          self
-            .transport
-            .send_frame(WsFrame::Pong(payload))
-            .await
-            .map_err(WsClientError::Transport)?;
+          if let Err(err) = self.transport.send_frame(WsFrame::Pong(payload)).await {
+            self.session.on_disconnected();
+            return Err(WsClientError::Transport(err));
+          }
           sent += 1;
         }
         WsOutbound::Reconnect => {

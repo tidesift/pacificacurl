@@ -4,7 +4,7 @@
 use std::format;
 
 use pacificacurl_types::{
-  ApiResponse, Cursor, DeciCredits, InvalidUuidError, OrderId, SolanaPubkey, StrategyId,
+  ApiError, ApiResponse, Cursor, DeciCredits, InvalidUuidError, OrderId, SolanaPubkey, StrategyId,
   StrategyType, Symbol, ThinVec, TimestampMs, Utf8Bytes,
   rest::trading::{
     AccountTrade, BatchOrderRequest, CancelAllOrders, CancelAllResponse, CancelOrder,
@@ -15,13 +15,17 @@ use pacificacurl_types::{
     PrintOrder, SignedEnvelope, TwapOrder, TwapRecordsPage,
   },
 };
-use serde::Serialize;
-use tidecurl_utils::{EncodedBody, HttpMethod, JsonCodec, QueryBuilder, utf8_from_string};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use tidecurl_utils::{
+  EncodedBody, HttpMethod, JsonCodec, QueryBuilder,
+  http::{is_success_status, trim_ascii_whitespace},
+  utf8_from_string,
+};
 use vitrina::View;
 
 use crate::{
   auth::{encode_batch_orders_body, encode_signed_envelope_body},
-  error::{DecodeError, EncodeError},
+  error::{ApiErrorResponse, DecodeError, EncodeError},
   http::{
     market::encode_bodyless_get,
     operation::{
@@ -30,6 +34,71 @@ use crate::{
     },
   },
 };
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BareOrderCreated {
+  #[serde(rename = "order_id")]
+  _order_id: OrderId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BareCancelAll {
+  #[serde(rename = "cancelled_count")]
+  _cancelled_count: u64,
+}
+
+fn decode_documented_ack<C: JsonCodec, T: DeserializeOwned, B: DeserializeOwned>(
+  status: u16,
+  body: &[u8],
+  codec: &C,
+) -> Result<T, DecodeError> {
+  match decode_pacifica_response(status, body, codec) {
+    Err(err @ DecodeError::Json(_)) if is_success_status(status) => {
+      if trim_ascii_whitespace(body).first() == Some(&b'{') && codec.decode_slice::<B>(body).is_ok()
+      {
+        codec.decode_slice(body).map_err(DecodeError::from)
+      } else {
+        Err(err)
+      }
+    }
+    result => result,
+  }
+}
+
+fn required_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+  deserializer: D,
+) -> Result<Option<T>, D::Error> {
+  Option::<T>::deserialize(deserializer)
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+enum BatchResult {
+  Object {
+    success: bool,
+    #[serde(rename = "order_id", deserialize_with = "required_nullable")]
+    _order_id: Option<OrderId>,
+    #[serde(deserialize_with = "required_nullable")]
+    error: Option<Utf8Bytes>,
+  },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "strict-serde", serde(deny_unknown_fields))]
+enum BatchResults {
+  Object { results: ThinVec<BatchResult> },
+}
+
+fn batch_response_error(status: u16, message: std::string::String) -> DecodeError {
+  DecodeError::from(ApiErrorResponse::new(
+    status,
+    ApiError::new(utf8_from_string(message)),
+  ))
+}
 
 pub(crate) fn encode_signed_post<T: Serialize, C: JsonCodec>(
   path: &'static str,
@@ -85,7 +154,7 @@ impl HttpOperation for PostCreateLimitOrder {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_response(status, body, codec)
+    decode_documented_ack::<_, _, BareOrderCreated>(status, body, codec)
   }
 }
 
@@ -126,7 +195,7 @@ impl HttpOperation for PostCreateMarketOrder {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_response(status, body, codec)
+    decode_documented_ack::<_, _, BareOrderCreated>(status, body, codec)
   }
 }
 
@@ -165,7 +234,7 @@ impl HttpOperation for PostCreateStopOrder {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_response(status, body, codec)
+    decode_documented_ack::<_, _, BareOrderCreated>(status, body, codec)
   }
 }
 
@@ -186,6 +255,11 @@ impl HttpOperation for PostPositionTpSl {
     if data.symbol().as_str().is_empty() {
       return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
         "position tpsl symbol must not be empty",
+      )));
+    }
+    if data.side().is_none() {
+      return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
+        "position tpsl requires a side",
       )));
     }
     if data.take_profit().is_none() && data.stop_loss().is_none() {
@@ -224,9 +298,9 @@ impl HttpOperation for PostEditOrder {
 
   fn encode<C: JsonCodec>(&self, codec: &C) -> Result<EncodedRequest, EncodeError> {
     let data = self.envelope.data();
-    if data.order_id().is_none() && data.client_order_id().is_none() {
+    if data.order_id().is_some() == data.client_order_id().is_some() {
       return Err(EncodeError::InvalidParameter(Utf8Bytes::from_static(
-        "edit_order requires either order_id or client_order_id",
+        "edit_order requires exactly one of order_id or client_order_id",
       )));
     }
     if !data.price().is_positive() || !data.amount().is_positive() {
@@ -248,7 +322,7 @@ impl HttpOperation for PostEditOrder {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_response(status, body, codec)
+    decode_documented_ack::<_, _, BareOrderCreated>(status, body, codec)
   }
 }
 
@@ -358,7 +432,7 @@ impl HttpOperation for PostCancelAllOrders {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_response(status, body, codec)
+    decode_documented_ack::<_, _, BareCancelAll>(status, body, codec)
   }
 }
 
@@ -394,7 +468,31 @@ impl HttpOperation for PostBatchOrders {
     body: &[u8],
     codec: &C,
   ) -> Result<Self::Response, DecodeError> {
-    decode_pacifica_void(status, body, codec)
+    let BatchResults::Object { results } = decode_pacifica_response(status, body, codec)?;
+    let expected = self.request.actions().len();
+    if results.len() != expected {
+      return Err(batch_response_error(
+        status,
+        format!(
+          "batch response contained {} results for {expected} actions",
+          results.len()
+        ),
+      ));
+    }
+    for (index, result) in results.iter().enumerate() {
+      let BatchResult::Object { success, error, .. } = result;
+      if !*success || error.is_some() {
+        let reason = error
+          .as_ref()
+          .map(|message| message.as_str())
+          .unwrap_or("unknown error");
+        return Err(batch_response_error(
+          status,
+          format!("batch action {} of {expected} failed: {reason}", index + 1),
+        ));
+      }
+    }
+    Ok(())
   }
 }
 

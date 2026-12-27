@@ -909,11 +909,25 @@ mod serde_tests {
       "/orders/stop/create"
     );
 
+    let tpsl = PositionTpSl::new(Symbol::from_static("BTC"))
+      .with_take_profit(OrderTpSl::new(Decimal::from(120_000_u32)));
+    let missing_side_env = sign_envelope(
+      &signer,
+      OperationType::SetPositionTpsl,
+      tpsl.clone(),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
+    assert!(matches!(
+      PostPositionTpSl::new(missing_side_env).encode(&codec),
+      Err(EncodeError::InvalidParameter(_))
+    ));
     let tpsl_env = sign_envelope(
       &signer,
       OperationType::SetPositionTpsl,
-      PositionTpSl::new(Symbol::from_static("BTC"))
-        .with_take_profit(OrderTpSl::new(Decimal::from(120_000_u32))),
+      tpsl.with_side(OrderSide::Bid),
       ts,
       5_000,
       &codec,
@@ -1016,12 +1030,15 @@ mod serde_tests {
       BatchAction::CreateLimit(Box::new(limit_env)),
       BatchAction::Cancel(Box::new(cancel_env)),
     ]));
+    assert_eq!(batch.actions()[0].operation_type().as_str(), "create_order");
+    assert_eq!(batch.actions()[1].operation_type().as_str(), "cancel_order");
     let batch_req = PostBatchOrders::new(batch).encode(&codec).unwrap();
     assert_eq!(batch_req.path_and_query(), "/orders/batch");
     assert_eq!(batch_req.credit_cost(), DeciCredits::new(20));
     let batch_text = core::str::from_utf8(batch_req.body().as_bytes()).unwrap();
-    assert!(batch_text.contains(r#""type":"create_order""#));
-    assert!(batch_text.contains(r#""type":"cancel_order""#));
+    let create = batch_text.find(r#""type":"Create""#).unwrap();
+    let cancel = batch_text.find(r#""type":"Cancel""#).unwrap();
+    assert!(create < cancel);
 
     // Order strategies, TWAP, and Print operations.
     let strat_id = StrategyId::try_new_uuid("0f8e7c2a-4b1d-4e5f-9a3b-2c1d0e9f8a7b").unwrap();
@@ -1678,7 +1695,7 @@ mod serde_tests {
         .is_invalid_parameter()
     );
 
-    // Empty batch rejected, and all 6 BatchAction variants encoded + decoded.
+    // Empty batches and cancel-all batch actions are rejected.
     let empty_batch = BatchOrderRequest::new(ThinVec::empty());
     assert!(
       PostBatchOrders::new(empty_batch)
@@ -1758,23 +1775,62 @@ mod serde_tests {
     )
     .unwrap();
 
+    let unsupported_batch_op = PostBatchOrders::new(BatchOrderRequest::new(ThinVec::from([
+      BatchAction::CreateLimit(Box::new(lim.clone())),
+      BatchAction::CreateMarket(Box::new(mkt.clone())),
+      BatchAction::Edit(Box::new(edit.clone())),
+      BatchAction::Cancel(Box::new(cancel.clone())),
+      BatchAction::CancelStop(Box::new(cancel_stop.clone())),
+      BatchAction::CancelAll(Box::new(cancel_all)),
+    ])));
+    assert!(matches!(
+      unsupported_batch_op.encode(&codec),
+      Err(EncodeError::InvalidParameter(_))
+    ));
+
+    let second_lim = sign_envelope(
+      &signer,
+      OperationType::CreateOrder,
+      CreateLimitOrder::new(
+        Symbol::from_static("BTC"),
+        Decimal::from(90_001_u32),
+        Decimal::ONE,
+        OrderSide::Bid,
+        TimeInForce::Gtc,
+      ),
+      ts,
+      5_000,
+      &codec,
+    )
+    .unwrap();
     let full_batch_op = PostBatchOrders::new(BatchOrderRequest::new(ThinVec::from([
       BatchAction::CreateLimit(Box::new(lim)),
       BatchAction::CreateMarket(Box::new(mkt)),
       BatchAction::Edit(Box::new(edit)),
       BatchAction::Cancel(Box::new(cancel)),
       BatchAction::CancelStop(Box::new(cancel_stop)),
-      BatchAction::CancelAll(Box::new(cancel_all)),
+      BatchAction::CreateLimit(Box::new(second_lim)),
     ])));
     let full_batch_req = full_batch_op.encode(&codec).unwrap();
     assert_eq!(full_batch_req.credit_cost(), DeciCredits::new(60));
+    assert_eq!(
+      full_batch_op
+        .decode(200, br#"{"success":true,"data":null}"#, &codec)
+        .unwrap_err(),
+      DecodeError::Envelope(EnvelopeError::MissingData)
+    );
     full_batch_op
-      .decode(200, br#"{"success":true,"data":null}"#, &codec)
+      .decode(
+        200,
+        br#"{"success":true,"data":{"results":[{"success":true,"order_id":470506,"error":null},{"success":true,"order_id":470507,"error":null},{"success":true,"order_id":470508,"error":null},{"success":true,"order_id":null,"error":null},{"success":true,"order_id":null,"error":null},{"success":true,"order_id":470509,"error":null}]}}"#,
+        &codec,
+      )
       .unwrap();
 
     // operation.rs decoder edge branches: HTTP 200 success=false, MissingData, non-2xx.
     let ok_false = br#"{"success":false,"error":"oops","code":400}"#;
     let ok_null = br#"{"success":true,"data":null}"#;
+    decode_pacifica_void(200, ok_null, &codec).unwrap();
     assert!(
       decode_pacifica_response::<_, u64>(200, ok_false, &codec)
         .unwrap_err()
