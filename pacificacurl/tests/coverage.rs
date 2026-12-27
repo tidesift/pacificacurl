@@ -752,13 +752,35 @@ fn ws_client_options_sync_and_async_complete_frame_and_error_coverage() {
   assert!(block_on(async_ws.unsubscribe(&bbo_sub)).unwrap());
   block_on(async_ws.send_action(sample_trading_request())).unwrap();
   assert_eq!(block_on(async_ws.tick_timeout()).unwrap(), 0);
-  async_ws.transport_mut().fail_send = true;
+
+  let failed_conn = MockWsConnector::new(vec![]);
+  let mut failed_ws = block_on(AsyncWsClient::connect(
+    &failed_conn,
+    &WsClientOptions::mainnet(),
+  ))
+  .unwrap();
+  failed_ws.transport_mut().fail_send = true;
   assert!(
-    block_on(async_ws.subscribe(book_sub))
+    block_on(failed_ws.subscribe(book_sub.clone()))
       .unwrap_err()
       .is_transport()
   );
-  async_ws.transport_mut().fail_send = false;
+  assert!(!failed_ws.session().is_connected());
+  assert_eq!(
+    failed_ws.session().desired_subscriptions(),
+    core::slice::from_ref(&book_sub)
+  );
+  assert_eq!(
+    block_on(failed_ws.next_event()).unwrap(),
+    WsSessionEvent::Connected
+  );
+  assert_eq!(
+    block_on(failed_ws.next_event()).unwrap(),
+    WsSessionEvent::Disconnected
+  );
+  failed_ws.transport_mut().fail_send = false;
+  assert_eq!(block_on(failed_ws.flush_outbound()).unwrap(), 0);
+  assert!(failed_ws.transport().sent.is_empty());
 
   let next_fut = async_ws.next_event();
   assert_send(&next_fut);

@@ -198,6 +198,7 @@ impl WsSession {
     now_ms: u64,
     codec: &C,
   ) -> Result<(), WsProtocolError> {
+    self.outbound.clear();
     self.connected = true;
     self.heartbeat.reset(now_ms);
     self.subscriptions.on_disconnected();
@@ -214,6 +215,7 @@ impl WsSession {
   /// Marks the WebSocket transport disconnected, clearing connection-local `li` and confirmed state
   /// while retaining desired subscriptions for reconnect replay.
   pub fn on_disconnected(&mut self) {
+    self.outbound.clear();
     if !self.connected {
       return;
     }
@@ -383,7 +385,10 @@ impl WsSession {
       HeartbeatAction::SendPing => self
         .outbound
         .push_back(WsOutbound::SendText(Utf8Bytes::from_static(PING_FRAME))),
-      HeartbeatAction::Reconnect => self.outbound.push_back(WsOutbound::Reconnect),
+      HeartbeatAction::Reconnect => {
+        self.outbound.clear();
+        self.outbound.push_back(WsOutbound::Reconnect);
+      }
     }
   }
 }

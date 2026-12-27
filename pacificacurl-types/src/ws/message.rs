@@ -235,10 +235,15 @@ pub struct WsAccountInfo {
   /// Account fee tier index (wire key `"f"`).
   #[cfg_attr(feature = "serde", serde(rename = "f"))]
   fee_level: u32,
-  /// Optional total margin used (wire key `"mm"`).
+  /// Optional total margin used (wire key `"mu"`; legacy `"mm"` is also accepted).
   #[cfg_attr(
     feature = "serde",
-    serde(rename = "mm", default, skip_serializing_if = "Option::is_none")
+    serde(
+      rename = "mu",
+      alias = "mm",
+      default,
+      skip_serializing_if = "Option::is_none"
+    )
   )]
   total_margin_used: Option<Decimal>,
   /// Optional cross maintenance margin requirement (wire key `"cm"`).
